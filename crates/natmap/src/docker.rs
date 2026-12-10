@@ -1,9 +1,3 @@
-//! Docker client helpers for discovering and inspecting container port mappings.
-//!
-//! [`get_port_mappings`] is a thin wrapper over the shared lab-lib inspect
-//! API: lab-lib owns the inspect parsing, and this module converts the shared
-//! [`lab_ops_lab_lib::docker::PortMapping`] shape into natmap's [`DockerPortMap`] view.
-
 use std::net::IpAddr;
 
 use bollard::Docker;
@@ -13,12 +7,10 @@ use color_eyre::eyre::eyre;
 use crate::models::DockerPortMap;
 use crate::models::DockerPortMapRequest;
 
-/// Connects to the local Docker daemon via its default Unix socket.
 pub fn connect() -> Result<Docker> {
     lab_ops_lab_lib::docker::connect()
 }
 
-/// Inspects a container and returns its primary network IP.
 pub async fn get_container_ip(docker: &Docker, c_id: &str) -> Result<IpAddr> {
     let inspect = docker.inspect_container(c_id, None).await?;
     lab_ops_lab_lib::docker::parse_container_inspect(&inspect)
@@ -26,10 +18,6 @@ pub async fn get_container_ip(docker: &Docker, c_id: &str) -> Result<IpAddr> {
         .ok_or_else(|| eyre!("container {c_id} has no IP address"))
 }
 
-/// Discovers all published port mappings for a container.
-///
-/// Inspects the container via the shared lab-lib inspect API and converts each
-/// shared [`lab_ops_lab_lib::docker::PortMapping`] into a natmap [`DockerPortMap`].
 pub async fn get_port_mappings(docker: &Docker, c_id: &str) -> Result<Vec<DockerPortMap>> {
     let inspect = docker.inspect_container(c_id, None).await?;
     let name = lab_ops_lab_lib::docker::parse_container_inspect(&inspect).name;
@@ -40,12 +28,7 @@ pub async fn get_port_mappings(docker: &Docker, c_id: &str) -> Result<Vec<Docker
         .collect())
 }
 
-/// Converts a shared lab-lib [`lab_ops_lab_lib::docker::PortMapping`] into
-/// natmap's [`DockerPortMap`].
-///
-/// An empty container name falls back to `"unknown"`. The container ID in the
-/// map is the passed `c_id` — the rule comment format
-/// (`natmap:<container_id>:<host_port>`) depends on it.
+/// The rule comment format (`natmap:<container_id>:<host_port>`) depends on `c_id`.
 fn mapping_from_port_mapping(
     mapping: lab_ops_lab_lib::docker::PortMapping,
     c_id: &str,

@@ -1,14 +1,3 @@
-//! Typed client for the natmap daemon's Unix socket HTTP API.
-//!
-//! Each daemon operation maps to one typed method. Static NAT operations
-//! (`dnat`/`snat`/`hairpin`/`policy_route`) take the typed config struct plus
-//! an explicit `delete` flag; Docker mapping operations mirror the daemon
-//! endpoints directly.
-//!
-//! The client speaks the same HTTP-over-Unix-socket protocol as the CLI's
-//! `request_json`, so callers can talk to the daemon without building
-//! `cli::Cli` values.
-
 use std::path::PathBuf;
 
 use hyper::Method;
@@ -20,37 +9,27 @@ use crate::models::HairpinConfig;
 use crate::models::ListResponse;
 use crate::models::LiveRule;
 use crate::models::PolicyRouteConfig;
-/// Re-exported so callers need only the `client` path.
 pub use crate::utils::NatmapError;
 use crate::utils::request_json;
 
-/// Client for the natmap daemon's Unix socket API.
 #[derive(Debug, Clone)]
 pub struct NatmapClient {
     socket: PathBuf,
 }
 
 impl NatmapClient {
-    /// Creates a client connected to the given natmap Unix socket path.
     pub fn new(socket: impl Into<PathBuf>) -> Self {
         NatmapClient {
             socket: socket.into(),
         }
     }
 
-    /// Creates a client using the `NATMAP_SOCKET` env var, defaulting to
-    /// [`lab_ops_lab_lib::NATMAP_SOCKET`].
     pub fn default_socket() -> Self {
         let socket = std::env::var("NATMAP_SOCKET")
             .unwrap_or_else(|_| lab_ops_lab_lib::NATMAP_SOCKET.into());
         Self::new(socket)
     }
 
-    // --- Static NAT operations ---
-
-    /// Installs or deletes a static DNAT rule.
-    ///
-    /// Returns the daemon's echoed config on install, `None` on delete.
     pub async fn dnat(
         &self,
         config: DnatConfig,
@@ -66,9 +45,6 @@ impl NatmapClient {
         }
     }
 
-    /// Installs or deletes a static hairpin NAT rule.
-    ///
-    /// Returns the daemon's echoed config on install, `None` on delete.
     pub async fn hairpin(
         &self,
         config: HairpinConfig,
@@ -85,9 +61,6 @@ impl NatmapClient {
         }
     }
 
-    /// Installs or deletes a policy routing rule.
-    ///
-    /// Returns the daemon's echoed config on install, `None` on delete.
     pub async fn policy_route(
         &self,
         config: PolicyRouteConfig,
@@ -104,12 +77,6 @@ impl NatmapClient {
         }
     }
 
-    // --- Docker mapping operations ---
-
-    /// Adds a new port mapping for a container or local service.
-    ///
-    /// When `target_ip` is set in the request, the daemon skips Docker inspect
-    /// and uses the given IP directly — used for local (non-Docker) services.
     pub async fn add_mapping(
         &self,
         container_id: &str,
@@ -119,17 +86,13 @@ impl NatmapClient {
         request_json(&self.socket, Method::POST, &uri, Some(req)).await
     }
 
-    /// Lists the mappings the daemon holds, as persisted state.
     pub async fn mappings(&self) -> Result<Vec<DockerPortMap>, NatmapError> {
         let response: ListResponse =
             request_json(&self.socket, Method::GET, "/mappings", None::<()>).await?;
         Ok(response.docker)
     }
 
-    /// Removes one mapping by the ID it was registered under and its host port.
-    ///
-    /// A mapping the daemon no longer holds is already released, so `NotFound`
-    /// is not an error.
+    /// A mapping the daemon no longer holds is already released, so `NotFound` is not an error.
     pub async fn remove_mapping(&self, container_id: &str, port: u16) -> Result<(), NatmapError> {
         let uri = format!("/mapping/{container_id}/{port}");
         match request_json::<(), ()>(&self.socket, Method::DELETE, &uri, None).await {
@@ -149,19 +112,19 @@ impl NatmapClient {
 #[cfg(test)]
 mod tests {
     use std::net::SocketAddr;
-    use std::path::PathBuf;
+    
     use std::sync::Arc;
 
-    use hyper_util::rt::TokioExecutor;
-    use hyper_util::rt::TokioIo;
-    use hyper_util::server::conn::auto::Builder;
+    
+    
+    
     use lab_ops_lab_lib::TransportProtocol;
-    use tokio::net::UnixListener;
-    use tower_service::Service;
+    
+    
 
     use super::*;
     use crate::daemon::AppState;
-    use crate::daemon::build_router;
+    
     use crate::daemon::tests::FakeIptables;
     use crate::daemon::tests::spawn_daemon;
     use crate::daemon::tests::test_app_state_with;
@@ -170,8 +133,6 @@ mod tests {
     use crate::models::PolicyRouteConfig;
     use crate::models::RuleKind;
 
-    /// An [`AppState`] on the iptables fake, in a temp dir of its own. The dir
-    /// is returned because the state file and socket path live inside it.
     fn test_app_state() -> (tempfile::TempDir, AppState) {
         let dir = tempfile::tempdir().unwrap();
         let state = test_app_state_with(&dir, Arc::new(FakeIptables::default()));
@@ -213,8 +174,6 @@ mod tests {
     #[tokio::test]
     async fn dnat_add_conflicts_when_port_allocated() {
         let (_dir, state) = test_app_state();
-        // Pre-allocated, so the daemon's bind_ports returns 409. Loopback binds
-        // without freebind privileges.
         let port = test_port();
         state
             .ports
@@ -374,8 +333,6 @@ mod tests {
                 assert_eq!(echoed.src_ip, "10.0.0.1");
                 assert_eq!(echoed.table, 100);
             }
-            // policy_route install shells out to `ip rule`; treat failure to
-            // install as environment-dependent rather than a client bug.
             Ok(None) => panic!("add should echo the config"),
             Err(_) => {}
         }

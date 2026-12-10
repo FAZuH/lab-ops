@@ -1,9 +1,4 @@
-//! Converts BIND DNS zone files to Ansible Cloudflare DNS tasks.
-//!
-//! Parses standard BIND zone file format and emits Ansible YAML tasks using
-//! the `community.general.cloudflare_dns` module. Supports A, AAAA, CNAME, MX,
-//! TXT, SRV, TLSA, and NS record types. Cloudflare proxied status can be
-//! annotated via `; cf_tags=cf-proxied:true|false` inline comments.
+//! `; cf_tags=cf-proxied:true|false` inline comments set the Cloudflare proxied flag.
 
 use std::fs;
 use std::io;
@@ -14,8 +9,6 @@ use color_eyre::eyre::Context;
 
 use crate::cmd::dns_parser;
 
-/// Parses a BIND zone file and prints Ansible Cloudflare DNS tasks to stdout.
-///
 /// # Examples
 ///
 /// ```no_run
@@ -36,9 +29,6 @@ pub fn run(zone_file: impl AsRef<Path>, zone_name: Option<impl AsRef<str>>) -> R
     Ok(())
 }
 
-/// Extracts the zone name from the SOA record.
-///
-/// Returns "example.com" as a fallback if no SOA record is found.
 fn extract_zone(content: &str) -> String {
     for line in content.lines() {
         if dns_parser::SOA.is_match(line) {
@@ -50,7 +40,6 @@ fn extract_zone(content: &str) -> String {
     "example.com".to_string()
 }
 
-/// Escapes a string for safe inclusion in a YAML double-quoted value.
 fn yaml_escape(s: &str) -> String {
     const SPECIAL_CHARS: &[char] = &[
         ':', '#', '"', '\'', '{', '}', '[', ']', ',', '&', '*', '?', '|', '<', '>', '=', '!', '%',
@@ -85,12 +74,10 @@ fn yaml_escape(s: &str) -> String {
     }
 }
 
-/// Prints the full Ansible playbook (YAML) for all parsed DNS records to stdout.
 fn print_ansible_tasks(records: &[dns_parser::DnsRecord], zone: &str) -> Result<()> {
     print_ansible_tasks_to(records, zone, io::stdout().lock())
 }
 
-/// Writes the Ansible playbook for all parsed DNS records to the given writer.
 fn print_ansible_tasks_to<W: io::Write>(
     records: &[dns_parser::DnsRecord],
     zone: &str,

@@ -1,7 +1,6 @@
 "use strict";
 const config = require("conventional-changelog-conventionalcommits");
 
-// Bump control only: chore!(major) -> major, chore!(minor) -> minor, else patch.
 function whatBump(commits) {
   if (commits.some((c) => c?.header?.startsWith("chore!(major)"))) {
     return { releaseType: "major", reason: "Found a commit with a chore!(major) type." };

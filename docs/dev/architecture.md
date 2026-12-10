@@ -1,69 +1,6 @@
 # Architecture
 
-## Project Layout
-
-```
-lab-ops/
-├── src/                          # Main lab-ops binary
-│   ├── main.rs                   # CLI entrypoint, command dispatch
-│   ├── cli.rs                    # Clap CLI definitions (Command enum)
-│   ├── consts.rs                 # Command name constants
-│   ├── lib.rs                    # Library root
-│   └── cmd/
-│       ├── mod.rs                # Command module declarations
-│       ├── cf2ansible.rs         # DNS zone → Ansible converter
-│       ├── cf2terra.rs           # DNS zone → Terraform converter
-│       ├── dns_parser.rs         # Shared DNS zone parser
-│       └── dockernet.rs          # Docker network inspector
-├── crates/
-│   ├── lab-lib/                   # Shared utilities and types
-│   │   └── src/
-│   │       ├── lib.rs             # Module declarations
-│   │       ├── consts.rs          # Shared constants (NATMAP_SOCKET, etc.)
-│   │       ├── discovery.rs       # discovery.yaml model: parse, defaults, resolve, container match
-│   │       ├── docker.rs          # Docker client + shared inspect: parse_container_inspect → ContainerInfo, parse_port_mappings → PortMapping
-│   │       ├── port.rs            # Port availability checking (SO_REUSEADDR, IP_FREEBIND)
-│   │       └── protocol.rs        # TransportProtocol enum (TCP/UDP)
-│   ├── natmap/                   # NAT management crate
-│   │   └── src/
-│   │   ├── lib.rs            # Module declarations
-│   │   ├── apply.rs          # Declarative apply (plan/converge from discovery.yaml) + per-service mapping and policy route
-│   │   ├── cli.rs            # Command enum + CLI dispatch
-│   │   ├── client.rs         # Typed NatmapClient (HTTP over Unix socket)
-│   │   ├── command.rs        # Handler functions for all subcommands
-│   │   ├── converge.rs       # One convergence pass: the tick `apply` and the timer run
-│   │       ├── daemon.rs         # Axum API server, state management
-│   │       ├── models.rs         # Data types (configs, requests, state)
-│   │       ├── iptables.rs       # IptablesManager (rule CRUD)
-│   │       ├── port.rs           # PortAllocator (socket reservation)
-│   │       ├── docker.rs         # Docker API client (bollard)
-│   │       ├── install.rs        # Systemd service installation
-│   │       └── utils.rs          # HTTP client for daemon communication
-├── tests/                        # Integration tests
-│   ├── integration.rs            # cf2ansible integration tests
-│   └── natmap_docker.rs          # Docker-based NAT integration tests
-├── docs/
-│   ├── usage.md                  # User-facing documentation
-│   ├── dev/                      # Developer documentation
-│   └── diagrams/                 # Mermaid diagram sources (.mmd)
-└── Cargo.toml                    # Workspace config
-```
-
 ## Core Concepts
-
-### Two-Mode Architecture
-
-The `natmap` CLI operates in two modes depending on the subcommand:
-
-**Daemon-dependent commands** (`dnat`, `snat`, `hairpin`, `plan`, `apply`, `docker add/rm/remap`, `ls`):
-1. CLI parses arguments into a JSON request body
-2. Sends HTTP request to the daemon via Unix socket (`/run/natmap.sock`)
-3. Daemon performs port allocation, iptables management, and state persistence
-4. Returns result to CLI
-
-**Direct commands** (`fwd`, `save`, `daemon`, `install`):
-1. CLI executes the operation directly (syscalls, iptables-save, etc.)
-2. No daemon communication needed
 
 ### Why a Daemon?
 

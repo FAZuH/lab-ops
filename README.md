@@ -1,7 +1,5 @@
 # lab-ops
 
-Personal utility tools for my homelab.
-
 ## Installation
 
 You can build and install the tool using Cargo:
@@ -21,60 +19,9 @@ Or download the pre-compiled binary at https://github.com/FAZuH/lab-ops/releases
 
 ## Usage
 
-```bash
-lab-ops <cmd> [args...]
-```
-
-### dockernet
-
-Prints IP addresses and port bindings of Docker containers
-
-```
-lab-ops dockernet
-```
-
 ### natmap
 
-```bash
-lab-ops natmap <command> [args...]
-```
-
-Manage iptables NAT rules for static VMs and dynamic Docker port remapping. Runs as a systemd daemon with a Unix socket API. See [docs/natmap/usage.md](docs/natmap/usage.md) for full documentation.
-
-```bash
-lab-ops natmap daemon                   # Start the daemon
-sudo lab-ops natmap install             # Install as systemd service
-lab-ops natmap plan --from nodes/<node>/discovery.yaml   # What the declaration would change
-lab-ops natmap apply --from nodes/<node>/discovery.yaml  # Converge to the declaration
-lab-ops natmap dnat --ext-ip ... --int-ip ... --ports 80  # Static DNAT
-lab-ops natmap docker add nginx 8080:80 # Docker port mapping
-lab-ops natmap ls                       # List all rules
-lab-ops natmap clear                    # Remove all managed rules
-```
-
-## Global Options
-
-| Flag | Description |
-|------|-------------|
-| `-v` / `-vv` / `-vvv+` | Increase verbosity (info → debug → trace) |
-| `--color auto\|always\|never` | Control ANSI color output (default: auto, respects `NO_COLOR`) |
-
-## Shell Completions
-
-Generate completion scripts for bash, zsh, fish, powershell, or elvish:
-
-```bash
-# Write to a completions directory
-lab-ops completions bash --dir ~/.local/share/bash-completion/completions
-lab-ops completions zsh --dir ~/.config/zsh/completions       # add dir to $fpath
-lab-ops completions fish --dir ~/.config/fish/completions
-
-# Or append to your .rc file (bash / zsh)
-echo 'eval "$(lab-ops completions bash)"' >> ~/.bashrc
-echo 'eval "$(lab-ops completions zsh)"' >> ~/.zshrc
-```
-
-After installing, restart your shell or run `source ~/.zshrc` / `source ~/.bashrc` to activate.
+See [docs/natmap/usage.md](docs/natmap/usage.md) for full documentation.
 
 ## License
 

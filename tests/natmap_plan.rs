@@ -18,13 +18,10 @@ use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-/// A `GET /mappings` answer with no mappings at all.
 const NO_MAPPINGS: &str = r#"{"docker":[],"dnats":[],"snats":[],"hairpins":[],"policy_routes":[]}"#;
 
-/// A `GET /mappings` answer holding the mapping the declaration asks for.
 const DECLARED_MAPPING: &str = r#"{"docker":[{"id":1,"request":{"host_addr":"100.64.0.17:39001","container_addr":"127.0.0.1:39001","proto":"tcp"},"container_id":"service:fazuh-uptime","container_name":"fazuh-uptime","rule_comment":"natmap:service:fazuh-uptime:39001","owner":"fazuh-uptime"}],"dnats":[],"snats":[],"hairpins":[],"policy_routes":[]}"#;
 
-/// A Unix socket that answers every request with one canned body.
 struct FakeDaemon {
     dir: tempfile::TempDir,
     socket: PathBuf,
@@ -65,7 +62,6 @@ impl FakeDaemon {
         }
     }
 
-    /// Every request line the daemon was sent, in order.
     fn requests(&self) -> Vec<String> {
         self.requests.lock().unwrap().clone()
     }
@@ -80,7 +76,6 @@ impl Drop for FakeDaemon {
     }
 }
 
-/// Reads one HTTP request head, records its request line, writes `body`.
 fn answer(stream: &mut std::os::unix::net::UnixStream, body: &str, seen: &Mutex<Vec<String>>) {
     stream
         .set_read_timeout(Some(Duration::from_secs(5)))
@@ -104,7 +99,6 @@ fn answer(stream: &mut std::os::unix::net::UnixStream, body: &str, seen: &Mutex<
     let _ = stream.write_all(response.as_bytes());
 }
 
-/// Writes a declaration giving one port to `service`, and returns its path.
 fn declaration(dir: &tempfile::TempDir, service: &str, port: u16) -> PathBuf {
     let path = dir.path().join("discovery.yaml");
     std::fs::write(
@@ -118,7 +112,6 @@ fn declaration(dir: &tempfile::TempDir, service: &str, port: u16) -> PathBuf {
     path
 }
 
-/// Runs `lab-ops natmap --socket <socket> <args...>`.
 fn run(socket: &PathBuf, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_lab-ops"))
         .arg("natmap")

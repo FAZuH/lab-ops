@@ -1,8 +1,5 @@
-//! Port utilities and management.
-//!
-//! Two layers of port management:
-//! - [`create_freebind_socket`] — Low-level freebind socket creation
-//! - [`PortAllocator`] — Runtime TCP/UDP pre-bind reservation for conflict prevention
+//! A reservation is a real bind, so the kernel enforces conflicts; freebind lets
+//! it cover addresses not yet assigned to an interface.
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -19,12 +16,6 @@ use tracing::info;
 
 use crate::protocol::TransportProtocol;
 
-// --- Low-level socket utilities ---
-
-/// Creates and configures a `Socket` for `addr` with `SO_REUSEADDR`
-/// and the appropriate `IP_FREEBIND` option.
-///
-/// `socket_type` should be [`Type::STREAM`] for TCP or [`Type::DGRAM`] for UDP.
 pub fn create_freebind_socket(addr: &SocketAddr, socket_type: Type) -> std::io::Result<Socket> {
     let domain = if addr.is_ipv4() {
         Domain::IPV4
@@ -47,12 +38,6 @@ pub fn create_freebind_socket(addr: &SocketAddr, socket_type: Type) -> std::io::
     Ok(socket)
 }
 
-// --- ReservedSocket ---
-
-/// A bound socket held as a port reservation.
-///
-/// When dropped, the underlying file descriptor is closed and the kernel
-/// releases the port.
 #[allow(dead_code)]
 enum ReservedSocket {
     Tcp(TcpListener),
@@ -66,31 +51,19 @@ enum ReservedSocket {
     Unbound,
 }
 
-/// A concurrency-safe port reservation system backed by protocol-aware
-/// socket pre-bind.
-///
-/// Ports are keyed by [`SocketAddr`]. Allocating a port binds either a
-/// [`TcpListener`] (TCP) or [`UdpSocket`] (UDP) to it, preventing other
-/// processes or concurrent daemon operations from claiming the same port.
+/// Ports are keyed by [`SocketAddr`]; allocation binds a socket, so the kernel
+/// refuses a second claim from another process or a concurrent daemon operation.
 pub struct PortAllocator {
     sockets: RwLock<HashMap<SocketAddr, ReservedSocket>>,
 }
 
 impl PortAllocator {
-    /// Creates an allocator holding no reservations.
     pub fn new() -> Self {
         Self {
             sockets: RwLock::new(HashMap::new()),
         }
     }
 
-    /// Reserves `addr` by binding a socket of the appropriate protocol.
-    ///
-    /// For TCP: binds and listens. For UDP: binds only (connectionless).
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the port is already bound by another process.
     pub async fn allocate(&self, addr: SocketAddr, proto: TransportProtocol) -> Result<()> {
         // A released port is not always immediately bindable: the fd outlives
         // the map entry by a moment. A recreated container keeps its host port,
@@ -166,16 +139,10 @@ impl PortAllocator {
         Ok(())
     }
 
-    /// Claims `addr` without binding a socket.
-    ///
     /// Use this when a kernel rule alone services the address — a DNAT whose
     /// destination is delivered locally. Claiming keeps the conflict gate: a
     /// second claim of the same address is refused, exactly as a bind would
     /// refuse it, so callers still answer 409 to a port already taken.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the address is already claimed or reserved.
     pub async fn claim(&self, addr: SocketAddr) -> Result<()> {
         let mut sockets = self.sockets.write().await;
         if sockets.contains_key(&addr) {
@@ -186,18 +153,15 @@ impl PortAllocator {
         Ok(())
     }
 
-    /// Releases the reservation for `addr`, if any.
     pub async fn deallocate(&self, addr: SocketAddr) {
         self.sockets.write().await.remove(&addr);
         info!("Released {addr}");
     }
 
-    /// Returns `true` if `addr` has an active reservation.
     pub async fn is_allocated(&self, addr: SocketAddr) -> bool {
         self.sockets.read().await.contains_key(&addr)
     }
 
-    /// Releases all active reservations.
     pub async fn deallocate_all(&self) {
         let mut sockets = self.sockets.write().await;
         let count = sockets.len();
@@ -240,10 +204,8 @@ mod tests {
 
     #[tokio::test]
     async fn released_port_is_immediately_reallocatable() {
-        // Load check, not a reproduction: the rebind it covers failed only in
-        // the full parallel `lab-ops_natmap --lib` suite, never in this binary.
-        // It guards 2560 concurrent rebinds, and — with the test below — that
-        // the retry does not paper over a genuine conflict.
+        // Guards 2560 concurrent rebinds, and with the test below, that the
+        // retry does not paper over a genuine conflict.
         let ports = test_ports(64 * 40);
         let allocator = Arc::new(PortAllocator::new());
         let mut tasks = Vec::new();

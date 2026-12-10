@@ -83,7 +83,6 @@ jobs:
           VERSION=${{ steps.set-version.outputs.version }}
           VERSION=${VERSION#v}
 
-          # Find workspace member directories (convention: listed under crates/)
           MEMBERS=$(find crates -maxdepth 2 -name Cargo.toml -exec dirname {} \; | sed 's|^crates/||' | sort -u)
           if [ -z "$MEMBERS" ]; then
             echo "No workspace members found under crates/"
@@ -91,7 +90,6 @@ jobs:
             exit 0
           fi
 
-          # Detect changed and stale members
           TAGS=$(git tag -l 'v*' --sort=-version:refname)
           TAG_COUNT=$(echo "$TAGS" | grep -c . || true)
           if [ "$TAG_COUNT" -lt 1 ]; then
@@ -101,7 +99,6 @@ jobs:
             PREV_TAG=$(echo "$TAGS" | head -1)
             echo "Previous tag: $PREV_TAG"
 
-            # Detect members with file changes since last tag
             CHANGED=""
             for member in $MEMBERS; do
               if git diff --name-only "$PREV_TAG"..HEAD -- "crates/$member/" | grep -q .; then
@@ -109,7 +106,6 @@ jobs:
               fi
             done
 
-            # Detect stale members (unchanged in git but version matches crates.io)
             for member in $MEMBERS; do
               if echo " $CHANGED " | grep -q " $member "; then
                 continue
@@ -124,7 +120,6 @@ jobs:
             done
           fi
 
-          # Build packages list and output it (even when member list is empty)
           PACKAGES="$ROOT_NAME"
           for member in $CHANGED; do
             PKG=$(grep '^name = ' "crates/$member/Cargo.toml" | head -1 | sed 's/name = "\(.*\)"/\1/')
@@ -168,7 +163,6 @@ jobs:
             echo "  crates/$member: $CURRENT -> $MEMBER_VERSION ($BUMP)"
             sed -i "0,/^version = \".*\"/{s/^version = \".*\"/version = \"$MEMBER_VERSION\"/}" "crates/$member/Cargo.toml"
 
-            # Update workspace dependency in [workspace.dependencies] (section-aware)
             PKG=$(grep '^name = ' "crates/$member/Cargo.toml" | head -1 | sed 's/name = "\(.*\)"/\1/')
             echo "  Updating workspace dependency: $PKG -> $MEMBER_VERSION"
             awk -v pkg="$PKG" -v ver="$MEMBER_VERSION" '
@@ -181,7 +175,6 @@ jobs:
             ' Cargo.toml > Cargo.toml.tmp && mv Cargo.toml.tmp Cargo.toml
           done
 
-          # Verify workspace deps match member versions after patching
           echo "Verifying workspace dependency consistency..."
           for member in $CHANGED; do
             PKG=$(grep '^name = ' "crates/$member/Cargo.toml" | head -1 | sed 's/name = "\(.*\)"/\1/')
