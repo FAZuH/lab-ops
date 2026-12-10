@@ -1,5 +1,3 @@
-//! HTTP client helpers for communicating with the natmap daemon over its Unix socket.
-
 use std::fmt;
 use std::path::Path;
 
@@ -11,32 +9,17 @@ use hyper::Request;
 use hyper_util::rt::TokioIo;
 use tokio::net::UnixStream;
 
-/// Error type for the natmap daemon client.
-///
-/// Distinct from `color_eyre::Result` so callers can match on daemon status
-/// codes without parsing error strings. Transport/parse failures carry their
-/// message; daemon rejections are mapped to the status code they arrived on.
+/// Distinct from `color_eyre::Result` so callers match daemon status codes instead of parsing error strings.
 #[derive(Debug)]
 pub enum NatmapError {
-    /// Failed to connect to the daemon's Unix socket.
     Connect(String),
-    /// The HTTP exchange with the daemon failed (handshake, send, or read).
     Http(String),
-    /// The daemon's JSON response could not be deserialized.
     Json(String),
-    /// The daemon rejected the request (400 Bad Request).
     BadRequest(String),
-    /// The requested resource does not exist (404 Not Found).
     NotFound(String),
-    /// The request conflicts with existing state, e.g. a port is already
-    /// allocated (409 Conflict).
     Conflict(String),
-    /// The daemon failed internally (500 Internal Server Error).
     Internal(String),
-    /// A required backend (Docker) is unavailable in the daemon
-    /// (503 Service Unavailable).
     Unavailable(String),
-    /// Any non-success status outside the known set.
     UnexpectedStatus { status: u16, body: String },
 }
 
@@ -60,7 +43,6 @@ impl fmt::Display for NatmapError {
 
 impl std::error::Error for NatmapError {}
 
-/// Maps a daemon HTTP status code to the matching [`NatmapError`] variant.
 fn from_status(status: hyper::StatusCode, body: String) -> NatmapError {
     match status.as_u16() {
         400 => NatmapError::BadRequest(body),
@@ -72,16 +54,6 @@ fn from_status(status: hyper::StatusCode, body: String) -> NatmapError {
     }
 }
 
-/// Sends an HTTP request to the natmap daemon over its Unix socket and deserializes the JSON response.
-///
-/// Generic over `T` (response type, must implement `DeserializeOwned`) and `R`
-/// (request body type, must implement `Serialize`). Pass `None` for `body` on
-/// GET and DELETE requests.
-///
-/// # Errors
-///
-/// Returns a [`NatmapError`] if the daemon is unreachable, returns a non-success
-/// status code, or if JSON deserialization fails.
 pub async fn request_json<T: serde::de::DeserializeOwned, R: serde::Serialize>(
     socket_path: impl AsRef<Path>,
     method: Method,
@@ -162,8 +134,6 @@ mod tests {
 
     use super::*;
 
-    /// Serves a fixed HTTP status + body over a Unix socket and returns the
-    /// socket path to point `request_json` at.
     async fn spawn_status_server(
         status: StatusCode,
         body: &'static str,

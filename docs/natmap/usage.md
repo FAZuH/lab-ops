@@ -6,10 +6,6 @@
 - **SNAT**: Source NAT — rewrites source IP of outgoing traffic from internal hosts. Creates POSTROUTING rules
 - **Hairpin NAT**: Allows internal hosts to reach themselves via the external IP. Creates PREROUTING DNAT + POSTROUTING MASQUERADE rules
 - **Docker mapping**: Dynamic port remapping managed by natmap — maps a host port to a container port without restarting the container
-- **Declaration**: A node's `discovery.yaml` — the host ports each service owns (`ports:`), the address each answers on, and the subset this node fronts on its tailnet address (`publish:`). natmap never allocates a port: a published port is the port used
-- **Ownership ledger**: The `owner` the daemon records on every mapping an apply created, saying which service owns the port. A mapping with no owner was added by hand
-- **Covered port**: A published port whose service already answers on the node's tailnet address (or on every address), so it needs no mapping
-- **Drift**: Anything the daemon holds that disagrees with the declaration. `plan` reports it and exits non-zero
 - **Converge tick**: One run of `apply` against a declaration, the way the timer runs it: read the file, converge, log what changed. A tick on a converged node writes nothing at all
 
 ## Declarative apply
@@ -84,12 +80,6 @@ gains its mapping on the next apply.
 
 ### `plan`
 
-```bash
-lab-ops natmap plan --from nodes/fazuh-sg-2/discovery.yaml
-lab-ops natmap plan --from nodes/fazuh-sg-2/discovery.yaml --prune
-lab-ops natmap --json plan --from nodes/fazuh-sg-2/discovery.yaml
-```
-
 Prints what would change — `create`, `update`, `release`, `stale`, `keep`,
 `covered`, `conflict` — writes nothing, and exits non-zero when the node does
 not match the declaration. `--prune` changes what counts as drift: without it a
@@ -97,12 +87,6 @@ mapping this node created that the declaration dropped is reported `stale` and
 kept.
 
 ### `apply`
-
-```bash
-lab-ops natmap apply --from nodes/fazuh-sg-2/discovery.yaml            # converge
-lab-ops natmap apply --from nodes/fazuh-sg-2/discovery.yaml --prune    # also release
-lab-ops natmap apply --from nodes/fazuh-sg-2/discovery.yaml --dry-run  # plan, write nothing
-```
 
 `--dry-run` prints the plan, writes nothing, and exits non-zero on drift —
 identical to `plan`.
@@ -151,29 +135,7 @@ refusal; a converged or merely drifting plan has none.
 ## Converge on a timer
 
 A node converges on its own, so drift heals without a deploy and an edited
-declaration needs no manual command:
-
-```bash
-sudo lab-ops natmap install --from /etc/auto-discover/discovery.yaml
-sudo lab-ops natmap install --from /etc/auto-discover/discovery.yaml --interval 30
-```
-
-`install` writes two more units next to `natmap.service` and enables the timer:
-
-```ini
-# /etc/systemd/system/natmap-converge.service
-[Service]
-Type=oneshot
-ExecStart=/usr/local/bin/lab-ops -v natmap apply --from /etc/auto-discover/discovery.yaml --prune
-```
-```ini
-# /etc/systemd/system/natmap-converge.timer
-[Timer]
-OnBootSec=15s
-OnUnitActiveSec=15s
-AccuracySec=1s
-Unit=natmap-converge.service
-```
+declaration needs no manual command.
 
 A tick is `apply`: it re-reads the declaration, diffs it against the daemon's
 mappings and writes only what differs. On a converged node it costs one read and
@@ -270,40 +232,9 @@ The daemon persists state to `/var/lib/natmap/state.json`. On restart or crash r
 
 A missing state file starts with empty state. A present but unparseable state file (including a truncated write) is fatal: the daemon refuses to start with an error naming the path and the parse failure, and leaves the file untouched for inspection.
 
-### Socket
-
-All CLI commands communicate with the daemon via a Unix socket. Default: `/run/natmap.sock`.
-
-```bash
-# Non-default socket
-lab-ops natmap --socket /tmp/natmap.sock dnat --ext-ip ... --int-ip ... --ports 80
-lab-ops natmap --socket /tmp/natmap.sock ls
-```
-
 ## CLI Commands
 
-### Global Options
-
-| Option | Default | Description |
-|--------|---------|-------------|
-| `--socket` | `/run/natmap.sock` | Path to the natmap daemon Unix socket |
-| `--json` | off | Output in JSON format instead of tables |
-| `--color` | `auto` | Output coloring: `auto`, `always`, `never`. Table headers are colorized when enabled |
-
-Verbosity is controlled via the root-level `-v` / `--verbose` flag (repeatable: `-v`, `-vv`, `-vvv+`).
-
 ### Utility Commands
-
-```bash
-# Enable IP forwarding (required for DNAT to work)
-lab-ops natmap fwd
-
-# Save current iptables rules to disk
-lab-ops natmap save
-
-# Clear all managed NAT rules and reset daemon state
-lab-ops natmap clear
-```
 
 The `clear` command removes all daemon-managed rules (static DNAT, SNAT, hairpin, and Docker port mappings), releases all port reservations, and resets the persisted state. It is useful for bulk cleanup without restarting the daemon.
 
@@ -313,14 +244,6 @@ Manage Linux policy routing rules for source IP preservation. When a discovery s
 
 The daemon also clones non-default, non-local routes from the main routing table into the policy table (e.g., Docker bridge subnets) so local traffic uses the correct interface instead of the proxy gateway.
 
-```bash
-# Add a policy route: packets from SRC_IP use table TABLE with default via GATEWAY
-lab-ops natmap policy-route --src-ip 10.0.0.101 --via 10.0.0.1 --table 100
-
-# Remove the policy route
-lab-ops natmap policy-route --src-ip 10.0.0.101 --via 10.0.0.1 --table 100 --delete
-```
-
 The `policy-route` command talks to the natmap daemon via Unix socket. It requires `CAP_NET_ADMIN` (privileged container or root).
 
 ### Static NAT Rules
@@ -328,35 +251,6 @@ The `policy-route` command talks to the natmap daemon via Unix socket. It requir
 #### DNAT (Destination NAT)
 
 Forward traffic from an external IP/port to an internal host. Creates a PREROUTING DNAT and an accept rule in `FORWARD`, or in `INPUT` when the internal address is on this host (`127.0.0.1`, `::1`).
-
-```bash
-# Forward ports 25 and 465
-lab-ops natmap dnat \
-  --ext-ip 203.0.113.43 \
-  --int-ip 10.0.0.101 \
-  --ports 25,465
-
-# Forward a single port with a specific protocol
-lab-ops natmap dnat \
-  --ext-ip 100.64.0.1 \
-  --int-ip 192.168.1.50 \
-  --ports 8443 \
-  --proto tcp
-
-# Restrict to a specific interface
-lab-ops natmap dnat \
-  --ext-ip 203.0.113.43 \
-  --int-ip 10.0.0.101 \
-  --ports 80,443 \
-  --ext-if vmbr0
-
-# Delete rules
-lab-ops natmap dnat \
-  --ext-ip 203.0.113.43 \
-  --int-ip 10.0.0.101 \
-  --ports 25,465 \
-  --delete
-```
 
 **Port reservation:** The daemon binds each port on the external address before creating iptables rules, preventing other services from claiming it. A loopback destination is the exception: the kernel rule alone services it, so no userspace listener is opened (a listener would accept locally delivered traffic itself instead of forwarding it). Docker and local-service mappings keep their reservation — the daemon allocates and arbitrates that host port through it.
 
@@ -371,43 +265,13 @@ lab-ops natmap dnat --ext-ip 100.64.0.10 --int-ip 127.0.0.1 --ports 9100
 
 Rewrite the source IP of outgoing traffic from an internal host. Creates POSTROUTING rules.
 
-```bash
-# Add SNAT rule
-lab-ops natmap snat \
-  --int-ip 10.0.0.101 \
-  --ext-if vmbr0 \
-  --ext-ip 203.0.113.43
-
-# Delete SNAT rule (same flags + --delete)
-lab-ops natmap snat \
-  --int-ip 10.0.0.101 \
-  --ext-if vmbr0 \
-  --ext-ip 203.0.113.43 \
-  --delete
-```
-
 SNAT does **not** reserve a port since it only modifies source addresses for outgoing traffic.
 
 #### Hairpin NAT
 
 Allows internal hosts to reach a service via the external IP. Creates POSTROUTING MASQUERADE rules, and optionally a PREROUTING DNAT rule for self-connections.
 
-**Full hairpin** (default): Creates a PREROUTING DNAT rule for the internal host's self-connection and a POSTROUTING MASQUERADE matching all sources (`-s 0.0.0.0/0`). Use when `preserve_src_ip` is `false`:
-
-```bash
-# Add full hairpin NAT
-lab-ops natmap hairpin \
-  --ext-ip 203.0.113.43 \
-  --int-ip 10.0.0.101 \
-  --ports 25,465,587
-
-# Delete hairpin NAT
-lab-ops natmap hairpin \
-  --ext-ip 203.0.113.43 \
-  --int-ip 10.0.0.101 \
-  --ports 25,465,587 \
-  --delete
-```
+**Full hairpin** (default): Creates a PREROUTING DNAT rule for the internal host's self-connection and a POSTROUTING MASQUERADE matching all sources (`-s 0.0.0.0/0`). Use when `preserve_src_ip` is `false`.
 
 **LAN-limited hairpin** (`--lan-cidr`): Skips the PREROUTING DNAT (the regular DNAT rule handles forward traffic) and creates a POSTROUTING MASQUERADE matching only sources in the given LAN subnet. Use when `preserve_src_ip` is `true` — this enables LAN client hairpin without breaking source IP preservation for WAN clients:
 
@@ -442,74 +306,13 @@ Without `--lan-cidr` (full hairpin), it produces:
 
 All Docker commands require the daemon to have access to the Docker socket (`/var/run/docker.sock`). If Docker is unavailable, the daemon starts without Docker support and Docker commands that need inspection return an error. This is not permanent: the daemon reinstalls persisted mappings from `state.json` as soon as it starts, keeps retrying the Docker connection with capped backoff (1 s doubling to a 30 s cap), and reconciles plus starts listening for container events once the Docker API answers — no restart needed when dockerd comes up after natmap.
 
-#### Listing Mappings
-
-```bash
-# List all rules (static iptables + Docker mappings)
-lab-ops natmap ls
-
-# Filter by container ID or name
-lab-ops natmap ls nginx
-lab-ops natmap ls abc123def456
-```
-
 #### Adding a Mapping
 
-```bash
-# Map host port 8080 to container port 80 (all interfaces)
-lab-ops natmap docker add my-nginx 8080:80
-
-# Specify container name instead of ID (--name flag)
-lab-ops natmap docker add 8080:80 --name my-nginx
-
-# Bind to a specific host IP
-lab-ops natmap docker add my-nginx 100.64.0.10:8080:80
-
-# Specify protocol
-lab-ops natmap docker add my-nginx 8443:443/tcp
-
-# UDP mapping
-lab-ops natmap docker add my-dns 53:53/udp
-
-# Map to a specific target IP (skips Docker inspect)
-lab-ops natmap docker add 8080:127.0.0.1:80 --name my-local-service
-
-# Host port only — container port is the same
-lab-ops natmap docker add my-nginx 8080
-```
-
 Re-adding an existing mapping (same container, container port, protocol, and host IP) is idempotent: the daemon returns the live mapping with its host port unchanged and installs no duplicate rule. If the container's address changed, the rule is rewritten in place. This keeps repeated `apply` passes on a stable host port. Requesting a *different* explicit host port creates a second mapping for the same container port.
-
-#### Removing a Mapping
-
-```bash
-# Remove by container + host port
-lab-ops natmap docker rm my-nginx 8080
-
-# Remove a local service mapping by name
-lab-ops natmap docker rm --name my-local-service 8080
-
-# Remove by mapping ID
-lab-ops natmap docker rm --id 3
-```
 
 #### Remapping a Port
 
 Change an existing mapping's host port without restarting the container.
-
-```bash
-# Change host port from 8080 to 9090
-lab-ops natmap docker remap my-nginx 8080:9090
-```
-
-## JSON Output
-
-Any `natmap` subcommand supports `--json` for machine-readable output:
-
-```bash
-lab-ops natmap --json ls
-lab-ops natmap --json docker add my-nginx 8080:80
-```
 
 ## Real-World Examples
 

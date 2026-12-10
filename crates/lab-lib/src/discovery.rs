@@ -1,11 +1,4 @@
-//! `discovery.yaml` schema: node identity, defaults, and per-service definitions.
-//!
-//! A `discovery.yaml` declares what a node publishes. The model stays
-//! declarative: [`DiscoveryConfig::resolve_all`] expands it into one
-//! [`ResolvedService`] per port registration with defaults applied, and
-//! [`ServiceConfig::matches_container`] decides which running containers a
-//! Docker service covers. Applying a resolved service to the firewall lives in
-//! `lab_ops_natmap::apply`.
+//! Applying a resolved service to the firewall lives in `lab_ops_natmap::apply`.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -22,9 +15,6 @@ use crate::protocol::TransportProtocol;
 /// default; a declared port binds loopback unless it says otherwise.
 pub const DEFAULT_BIND_IP: &str = "127.0.0.1";
 
-/// Root of `discovery.yaml`: this node's identity, the defaults every
-/// service inherits, and the per-service map.
-///
 /// Unknown keys are ignored, so a declaration may carry blocks this model does
 /// not know about (`nginx:`, for instance) without failing to load.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -36,17 +26,14 @@ pub struct DiscoveryConfig {
     pub services: HashMap<String, ServiceConfig>,
 }
 
-/// Identity of this node, and the address other nodes reach it on.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct NodeConfig {
     /// Must equal the node's directory name.
     pub name: String,
-    /// The node's address on the tailnet — how other nodes reach this one.
     #[serde(default)]
     pub tailnet_ip: Option<String>,
 }
 
-/// Fallback values for any service that does not set them itself.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct Defaults {
     #[serde(default)]
@@ -65,7 +52,6 @@ pub struct Defaults {
     pub preserve_src_ip_src: Option<String>,
 }
 
-/// Whether a service is a Docker container or a fixed local address.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
 pub enum ServiceType {
@@ -73,10 +59,8 @@ pub enum ServiceType {
     Local,
 }
 
-/// One host port owned by a service, and the address it answers on.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct PortClaim {
-    /// The host port this service owns.
     pub port: u16,
     /// Address the service answers on; `None` inherits `defaults.bind_ip`,
     /// then [`DEFAULT_BIND_IP`].
@@ -84,7 +68,6 @@ pub struct PortClaim {
     pub bind_ip: Option<String>,
 }
 
-/// One entry under `services:` in `discovery.yaml`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ServiceConfig {
     #[serde(rename = "type")]
@@ -136,7 +119,6 @@ pub struct ServiceConfig {
     pub extra: HashMap<String, String>,
 }
 
-/// Container match criteria; a service with no match registers once, statically.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct MatchConfig {
     pub project: Option<String>,
@@ -145,8 +127,6 @@ pub struct MatchConfig {
 }
 
 impl MatchConfig {
-    /// Whether `container` satisfies every criterion set in this block.
-    ///
     /// An invalid `container_regex` matches nothing, so a typo cannot silently
     /// publish an unrelated container.
     pub fn matches(&self, container: &ContainerInfo) -> bool {
@@ -174,8 +154,6 @@ impl MatchConfig {
 }
 
 impl ServiceConfig {
-    /// Whether a running container is covered by this service definition.
-    ///
     /// A service without a `match` block covers every container.
     pub fn matches_container(&self, container: &ContainerInfo) -> bool {
         match &self.match_cfg {
@@ -185,7 +163,6 @@ impl ServiceConfig {
     }
 }
 
-/// A Consul environment-variable registration for a local service.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct RProxyLocalConfig {
     pub port: u16,
@@ -198,7 +175,6 @@ pub struct RProxyLocalConfig {
     pub proxy_ip: Option<String>,
 }
 
-/// A Consul environment-variable registration for a container's port.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct RProxyRemoteConfig {
     pub port: u16,
@@ -211,7 +187,6 @@ pub struct RProxyRemoteConfig {
     pub proxy_ip: Option<String>,
 }
 
-/// A natmap DNAT mapping onto a local address.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ForwardLocalConfig {
     pub port: u16,
@@ -227,7 +202,6 @@ pub struct ForwardLocalConfig {
     pub proxy_on: Option<String>,
 }
 
-/// A natmap DNAT mapping published on an external IP and port set.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ForwardRemoteConfig {
     pub port: u16,
@@ -249,7 +223,6 @@ pub struct ForwardRemoteConfig {
     pub preserve_src_ip_src: Option<String>,
 }
 
-/// The single port registration a service resolves to, after defaults merge.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ResolvedPortType {
     RProxyLocal {
@@ -275,7 +248,6 @@ pub enum ResolvedPortType {
     },
 }
 
-/// One fully-resolved registration, with defaults applied and ports flattened.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ResolvedService {
     pub service_id_prefix: String,
@@ -304,12 +276,10 @@ impl ResolvedService {
         }
     }
 
-    /// The primary domain with dots replaced by dashes, for use in an ID.
     pub fn domain_slug(&self) -> String {
         self.primary_domain().replace('.', "-")
     }
 
-    /// Every configured domain; empty for a non-rproxy service.
     pub fn domains(&self) -> Vec<&str> {
         match &self.port_type {
             ResolvedPortType::RProxyLocal { domains, .. }
@@ -322,19 +292,16 @@ impl ResolvedService {
 }
 
 impl DiscoveryConfig {
-    /// Reads and deserializes a `discovery.yaml` from disk.
     pub fn load(path: &Path) -> Result<Self> {
         let contents = std::fs::read_to_string(path)?;
         let config = serde_yaml::from_str(&contents)?;
         Ok(config)
     }
 
-    /// The address declared ports answer on when they do not name one.
     pub fn default_bind_ip(&self) -> &str {
         self.defaults.bind_ip.as_deref().unwrap_or(DEFAULT_BIND_IP)
     }
 
-    /// Every declared port ownership, as `(service, claim)` in port order.
     pub fn port_claims(&self) -> Vec<(&str, &PortClaim)> {
         let mut claims: Vec<(&str, &PortClaim)> = self
             .services
@@ -350,7 +317,6 @@ impl DiscoveryConfig {
         claims
     }
 
-    /// The claim for `port` on `service`, when that service owns it.
     pub fn port_claim(&self, service: &str, port: u16) -> Option<&PortClaim> {
         self.services
             .get(service)?
@@ -359,7 +325,6 @@ impl DiscoveryConfig {
             .find(|claim| claim.port == port)
     }
 
-    /// Every publish entry as `(service, port)`, ordered by port then service.
     pub fn published_ports(&self) -> Vec<(&str, u16)> {
         let mut published: Vec<(&str, u16)> = self
             .services
@@ -395,7 +360,6 @@ impl DiscoveryConfig {
         }
     }
 
-    /// Expands every service into one [`ResolvedService`] per port registration.
     pub fn resolve_all(&self) -> Vec<ResolvedService> {
         let mut resolved = Vec::new();
 

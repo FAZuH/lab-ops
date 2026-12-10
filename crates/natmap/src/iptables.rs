@@ -1,13 +1,5 @@
-//! iptables rule management for DNAT, SNAT, hairpin, and Docker mappings.
-//!
-//! All rules are installed in the `NATMAP` chain (a sub-chain of `PREROUTING`
-//! in the `nat` table and `DOCKER-USER` in the `filter` table). This keeps
-//! natmap rules separate from Docker's own rules and ensures clean crash
-//! recovery via chain flush.
-//!
-//! The one exception is a rule whose DNAT destination is on this host
-//! (loopback): such a packet is delivered locally, so its accept goes in the
-//! `filter` table's `INPUT` chain instead of `FORWARD`/`NATMAP`.
+//! natmap rules live in the NATMAP chain (PREROUTING/nat, DOCKER-USER/filter), so crash recovery is one chain flush.
+//! Exception: a loopback DNAT destination is delivered locally, so its accept goes in INPUT, not FORWARD/NATMAP.
 
 use std::ffi::OsStr;
 use std::process::Command;
@@ -22,11 +14,7 @@ use crate::models::SnatConfig;
 
 const NATMAP: &str = "NATMAP";
 
-/// Determines the destination IP for the OUTPUT DNAT rule.
-///
-/// When the host IP is unspecified (`0.0.0.0` or `::`), the loopback
-/// address (`127.0.0.1` / `::1`) is used so localhost-sourced traffic
-/// is also DNATed. For specific host IPs, the IP itself is used.
+/// An unspecified host IP maps to loopback so localhost-sourced traffic is also DNATed.
 ///
 /// ```
 /// use std::net::IpAddr;
@@ -49,58 +37,34 @@ pub fn output_dnat_destination(host_ip: std::net::IpAddr, is_ipv6: bool) -> Stri
     }
 }
 
-/// Manages the lifecycle of iptables rules used by natmap.
-///
-/// Creates the `NATMAP` chain in both the `nat` and `filter` tables,
-/// inserts jumps from `PREROUTING` and `DOCKER-USER`, and provides
-/// methods to install/remove individual rules.
 pub struct IptablesManager;
 
-/// Interface for the iptables rule operations the daemon relies on.
-///
-/// [`IptablesManager`] is the production implementation. Daemon tests use
-/// fakes so orchestration can be exercised without touching the host firewall.
 pub trait Iptables: Send + Sync {
-    /// Creates the `NATMAP` chains and inserts jump rules.
     fn setup(&self) -> Result<()>;
 
-    /// Flushes and deletes the `NATMAP` chains and removes all natmap-commented rules.
     fn flush_all_natmap(&self) -> Result<()>;
 
-    /// Installs DNAT, accept, MASQUERADE, and OUTPUT DNAT rules for a Docker mapping.
     fn install_dockermap(&self, map: &DockerPortMap) -> Result<()>;
 
-    /// Removes all iptables rules associated with a Docker mapping by its rule comment.
     fn remove_mapping(&self, map: &DockerPortMap) -> Result<()>;
 
-    /// Installs a static DNAT rule (PREROUTING + accept).
     fn install_dnat(&self, config: &DnatConfig) -> Result<()>;
 
-    /// Removes a static DNAT rule (PREROUTING + accept).
     fn remove_dnat(&self, config: &DnatConfig) -> Result<()>;
 
-    /// Installs a static SNAT (source NAT) rule in the POSTROUTING chain.
     fn install_snat(&self, config: &SnatConfig) -> Result<()>;
 
-    /// Removes a static SNAT rule from the POSTROUTING chain.
     fn remove_snat(&self, config: &SnatConfig) -> Result<()>;
 
-    /// Installs a hairpin NAT rule.
     fn install_hairpin(&self, config: &HairpinConfig) -> Result<()>;
 
-    /// Removes a hairpin NAT rule (PREROUTING DNAT + POSTROUTING MASQUERADE).
     fn remove_hairpin(&self, config: &HairpinConfig) -> Result<()>;
 
-    /// Returns all natmap-commented rules across all tables.
     fn list_rules(&self) -> Result<Vec<String>>;
 }
 
-// ── Pure argument builders (testable without iptables) ──
-
-/// Appends the port-match args for a static rule.
-///
-/// A comma-separated `ports` list is a multi-port set, which iptables only
-/// matches through `-m multiport --dports`; a single port uses `--dport`.
+/// A comma-separated `ports` list is a multi-port set, which iptables only matches
+/// through `-m multiport --dports`; a single port uses `--dport`.
 fn push_port_args(args: &mut Vec<String>, ports: &str) {
     if ports.contains(',') {
         args.extend([
@@ -114,7 +78,6 @@ fn push_port_args(args: &mut Vec<String>, ports: &str) {
     }
 }
 
-/// Builds iptables args for a docker mapping DNAT rule (nat/NATMAP).
 fn build_dnat_rule_args(map: &DockerPortMap) -> Vec<String> {
     let req = &map.request;
     let host_ip = req.host_addr.ip();
@@ -145,11 +108,8 @@ fn build_dnat_rule_args(map: &DockerPortMap) -> Vec<String> {
     args
 }
 
-/// Builds iptables args for a docker mapping's accept rule (filter table).
-///
-/// The accept matches the post-DNAT destination. A loopback target is
-/// delivered locally and never traverses `forward`, so it is accepted in
-/// `INPUT`; everything else goes through natmap's `FORWARD` sub-chain.
+/// A loopback target is delivered locally and never traverses `forward`, so it is
+/// accepted in `INPUT`; everything else goes through natmap's `FORWARD` sub-chain.
 fn build_mapping_accept_args(map: &DockerPortMap) -> Vec<String> {
     let req = &map.request;
     let mut args: Vec<String> = vec!["-t".into(), "filter".into(), "-A".into()];
@@ -175,7 +135,6 @@ fn build_mapping_accept_args(map: &DockerPortMap) -> Vec<String> {
     args
 }
 
-/// Builds iptables args for a docker mapping POSTROUTING MASQUERADE rule.
 fn build_masquerade_args(map: &DockerPortMap) -> Vec<String> {
     let req = &map.request;
     vec![
@@ -200,7 +159,6 @@ fn build_masquerade_args(map: &DockerPortMap) -> Vec<String> {
     ]
 }
 
-/// Builds iptables args for a docker mapping OUTPUT DNAT rule.
 fn build_output_dnat_args(map: &DockerPortMap, output_dst: &str) -> Vec<String> {
     let req = &map.request;
     vec![
@@ -225,8 +183,6 @@ fn build_output_dnat_args(map: &DockerPortMap, output_dst: &str) -> Vec<String> 
     ]
 }
 
-/// Builds iptables args for a docker mapping loopback MASQUERADE rule, if needed.
-/// Returns `None` when the rule is not required.
 fn build_loopback_masq_args(map: &DockerPortMap) -> Option<Vec<String>> {
     let req = &map.request;
     let host_ip = req.host_addr.ip();
@@ -262,7 +218,6 @@ fn build_loopback_masq_args(map: &DockerPortMap) -> Option<Vec<String>> {
     ])
 }
 
-/// Builds iptables args for a static DNAT PREROUTING rule.
 fn build_static_dnat_prerouting_args(config: &DnatConfig) -> Vec<String> {
     let comment = config.rule_comment();
     let mut args = vec!["-t".into(), "nat".into(), "-A".into(), "PREROUTING".into()];
@@ -285,10 +240,8 @@ fn build_static_dnat_prerouting_args(config: &DnatConfig) -> Vec<String> {
     args
 }
 
-/// Builds iptables args for a static DNAT accept rule.
-///
-/// A loopback destination is delivered locally after DNAT, so its accept
-/// belongs in `INPUT`; a forwarded destination is accepted in `FORWARD`.
+/// A loopback destination is delivered locally after DNAT, so its accept belongs in
+/// `INPUT`; a forwarded destination is accepted in `FORWARD`.
 fn build_static_dnat_accept_args(config: &DnatConfig) -> Vec<String> {
     let comment = config.rule_comment();
     let chain = if config.targets_local_delivery() {
@@ -307,7 +260,6 @@ fn build_static_dnat_accept_args(config: &DnatConfig) -> Vec<String> {
     args
 }
 
-/// Builds iptables args for a static SNAT POSTROUTING rule.
 fn build_snat_args(config: &SnatConfig) -> Vec<String> {
     let comment = config.rule_comment();
     vec![
@@ -330,8 +282,6 @@ fn build_snat_args(config: &SnatConfig) -> Vec<String> {
     ]
 }
 
-/// Builds iptables args for a hairpin PREROUTING DNAT rule, if needed.
-/// Returns `None` when `lan_cidr` is set (skip the PREROUTING DNAT).
 fn build_hairpin_prerouting_args(config: &HairpinConfig) -> Option<Vec<String>> {
     if config.lan_cidr.is_some() {
         return None;
@@ -360,7 +310,6 @@ fn build_hairpin_prerouting_args(config: &HairpinConfig) -> Option<Vec<String>> 
     Some(args)
 }
 
-/// Builds iptables args for a hairpin POSTROUTING MASQUERADE rule.
 fn build_hairpin_postrouting_args(config: &HairpinConfig) -> Vec<String> {
     let comment = config.rule_comment();
     let src = config.lan_cidr.as_deref().unwrap_or("0.0.0.0/0");
@@ -398,10 +347,6 @@ impl IptablesManager {
         Self
     }
 
-    /// Creates the `NATMAP` chains and inserts jump rules.
-    ///
-    /// Operates on both `iptables` (IPv4) and `ip6tables` (IPv6).
-    /// This method is idempotent.
     pub fn setup(&self) -> Result<()> {
         tracing::info!("setting up iptables chains and jumps");
 
@@ -435,7 +380,6 @@ impl IptablesManager {
         Ok(())
     }
 
-    /// Installs DNAT, accept, MASQUERADE, and OUTPUT DNAT rules for a Docker mapping.
     pub fn install_dockermap(&self, map: &DockerPortMap) -> Result<()> {
         tracing::debug!(mapping = ?map, "installing mapping");
         let cmd = self.cmd_for(map.request.is_ipv6());
@@ -454,11 +398,6 @@ impl IptablesManager {
         Ok(())
     }
 
-    /// Flushes and deletes the `NATMAP` chains and removes all natmap-commented
-    /// rules from `POSTROUTING`, `OUTPUT`, `PREROUTING`, `FORWARD`, and
-    /// `INPUT` in both `iptables` (IPv4) and `ip6tables` (IPv6).
-    ///
-    /// Used during crash recovery and clean shutdown to reset all natmap-managed rules.
     pub fn flush_all_natmap(&self) -> Result<()> {
         tracing::info!("flushing all NATMAP iptables rules");
 
@@ -474,10 +413,7 @@ impl IptablesManager {
         Ok(())
     }
 
-    /// Installs a static DNAT rule (PREROUTING + accept).
-    ///
-    /// The accept lands in `INPUT` when the destination is on this host
-    /// (loopback), and in `FORWARD` otherwise.
+    /// The accept lands in `INPUT` when the destination is on this host (loopback), and in `FORWARD` otherwise.
     pub fn install_dnat(&self, config: &DnatConfig) -> Result<()> {
         let cmd = dnat_cmd(config);
         self.run_success(cmd, build_static_dnat_prerouting_args(config))?;
@@ -485,11 +421,7 @@ impl IptablesManager {
         Ok(())
     }
 
-    /// Removes a static DNAT rule (PREROUTING + accept).
-    ///
-    /// Uses the rule comment to find and delete matching rules. Both accept
-    /// hooks are swept so a rule installed before the hook was family-aware
-    /// (or a destination that changed classification) leaves nothing behind.
+    /// Both accept hooks are swept so a rule installed before the hook was family-aware leaves nothing behind.
     pub fn remove_dnat(&self, config: &DnatConfig) -> Result<()> {
         let comment = config.rule_comment();
         let cmd = dnat_cmd(config);
@@ -499,31 +431,19 @@ impl IptablesManager {
         Ok(())
     }
 
-    /// Installs a static SNAT (source NAT) rule in the POSTROUTING chain.
     pub fn install_snat(&self, config: &SnatConfig) -> Result<()> {
         self.run_success("iptables", build_snat_args(config))?;
         Ok(())
     }
 
-    /// Removes a static SNAT rule from the POSTROUTING chain.
-    ///
-    /// Uses the rule comment to find and delete matching rules.
     pub fn remove_snat(&self, config: &SnatConfig) -> Result<()> {
         let comment = config.rule_comment();
         self.delete_all_matching("iptables", "nat", "POSTROUTING", &comment)?;
         Ok(())
     }
 
-    /// Installs a hairpin NAT rule.
-    ///
-    /// When `config.lan_cidr` is set:
-    /// - Skips the PREROUTING DNAT (service node self-connections go through
-    ///   the regular DNAT rule instead).
-    /// - Uses `lan_cidr` as the MASQUERADE source match, limiting hairpin to
-    ///   LAN clients only (preserving source IP for WAN clients).
-    ///
-    /// When `lan_cidr` is `None`, creates the full hairpin (PREROUTING DNAT +
-    ///   POSTROUTING MASQUERADE with `-s 0.0.0.0/0`).
+    /// With `lan_cidr`, the PREROUTING DNAT is skipped and MASQUERADE matches only that
+    /// subnet, so hairpin is limited to LAN clients and WAN clients keep their source IP.
     pub fn install_hairpin(&self, config: &HairpinConfig) -> Result<()> {
         if let Some(args) = build_hairpin_prerouting_args(config) {
             self.run_success("iptables", &args)?;
@@ -532,9 +452,6 @@ impl IptablesManager {
         Ok(())
     }
 
-    /// Removes a hairpin NAT rule (PREROUTING DNAT + POSTROUTING MASQUERADE).
-    ///
-    /// Uses the rule comment to find and delete matching rules.
     pub fn remove_hairpin(&self, config: &HairpinConfig) -> Result<()> {
         let comment = config.rule_comment();
         self.delete_all_matching("iptables", "nat", "PREROUTING", &comment)?;
@@ -542,7 +459,6 @@ impl IptablesManager {
         Ok(())
     }
 
-    /// Deletes all rules in a chain whose comment starts with "natmap:".
     fn delete_all_natmap(&self, cmd: &str, table: &str, chain: &str) -> Result<()> {
         loop {
             let rules = self.get_rules(cmd, table, chain)?;
@@ -562,14 +478,12 @@ impl IptablesManager {
         Ok(())
     }
 
-    /// Removes all iptables rules associated with a Docker mapping by its rule comment.
     pub fn remove_mapping(&self, map: &DockerPortMap) -> Result<()> {
         tracing::debug!(mapping = ?map, "removing mapping");
         self.remove_by_comment(&map.rule_comment, map.request.is_ipv6())?;
         Ok(())
     }
 
-    /// Deletes rules matching the comment string across all relevant tables and chains.
     fn remove_by_comment(&self, comment: &str, is_ipv6: bool) -> Result<()> {
         let cmd = self.cmd_for(is_ipv6);
 
@@ -584,8 +498,6 @@ impl IptablesManager {
         Ok(())
     }
 
-    /// Flushes and deletes a specific chain in a given table.
-    ///
     /// Best-effort: both calls ignore their result so a missing chain or a
     /// chain still referenced elsewhere does not abort the surrounding flush.
     fn flush_chain(&self, cmd: &str, table: &str, chain: &str) -> Result<()> {
@@ -594,12 +506,10 @@ impl IptablesManager {
         Ok(())
     }
 
-    /// Returns `"ip6tables"` or `"iptables"` based on address family.
     fn cmd_for(&self, is_ipv6: bool) -> &'static str {
         if is_ipv6 { "ip6tables" } else { "iptables" }
     }
 
-    /// Runs a command. Fails and logs an error if the command returned a non-zero exit status.
     fn run_success(
         &self,
         program: impl AsRef<OsStr>,
@@ -622,8 +532,6 @@ impl IptablesManager {
         }
     }
 
-    /// Runs a command, logging the invocation at trace and returning its output
-    /// whatever the exit status.
     fn run(
         &self,
         program: impl AsRef<OsStr>,
@@ -639,24 +547,19 @@ impl IptablesManager {
         Ok(Command::new(program.as_ref()).args(&args_vec).output()?)
     }
 
-    /// Checks whether a chain exists in the given table.
     fn chain_exists(&self, cmd: &str, table: &str, chain: &str) -> bool {
         self.run(cmd, ["-t", table, "-L", chain, "-n"])
             .map(|o| o.status.success())
             .unwrap_or(false)
     }
 
-    /// Checks whether a specific iptables rule already exists.
-    ///
-    /// Uses `run`, not `run_success`: `-C` exits non-zero when the rule is
-    /// absent, which is the answer, not a failure.
+    /// Uses `run`, not `run_success`: `-C` exits non-zero when the rule is absent, which is the answer, not a failure.
     fn rule_exists(&self, cmd: &str, args: &[&str]) -> bool {
         self.run(cmd, args)
             .map(|o| o.status.success())
             .unwrap_or(false)
     }
 
-    /// Deletes all rules in a chain whose comment matches the given string.
     fn delete_all_matching(
         &self,
         cmd: &str,
@@ -684,7 +587,6 @@ impl IptablesManager {
         Ok(())
     }
 
-    /// Returns the list of active rules in a chain (lines starting with `-A` or `-I`).
     fn get_rules(&self, cmd: &str, table: &str, chain: &str) -> Result<Vec<String>> {
         // -S also prints chain declarations, which have no line number to delete.
         let out = self.run(cmd, ["-t", table, "-S", chain])?;
@@ -698,10 +600,6 @@ impl IptablesManager {
         Ok(rules)
     }
 
-    /// Returns all natmap-commented rules across all tables.
-    ///
-    /// Runs `iptables-save` (all tables) and filters for lines containing the
-    /// `natmap:` comment prefix. Fails when `iptables-save` exits non-zero.
     pub fn list_rules(&self) -> Result<Vec<String>> {
         let out = self.run_success("iptables-save", [] as [&str; 0])?;
         let rules = String::from_utf8_lossy(&out.stdout)
@@ -817,9 +715,6 @@ mod tests {
         }
     }
 
-    // The loop lives here, not in a test body, so the cases stay a plain table.
-    // Each case gives the argv as one literal command line, split on whitespace;
-    // no argv token in this module contains a space, so the split is exact.
     fn assert_argv<T>(build: fn(&T) -> Vec<String>, cases: &[(&str, T, &str)]) {
         for (name, input, expected) in cases {
             let expected: Vec<String> = expected.split_whitespace().map(Into::into).collect();
@@ -827,7 +722,6 @@ mod tests {
         }
     }
 
-    // Same, for builders that return `None` when the rule is not needed.
     fn assert_argv_opt<T>(build: fn(&T) -> Option<Vec<String>>, cases: &[(&str, T, Option<&str>)]) {
         for (name, input, expected) in cases {
             let expected = expected.map(|argv| argv.split_whitespace().map(Into::into).collect());
@@ -1167,8 +1061,6 @@ mod tests {
             ],
         );
     }
-
-    // The manager struct just delegates; test the helper directly.
 
     #[test]
     fn cmd_for_selects_binary_by_address_family() {

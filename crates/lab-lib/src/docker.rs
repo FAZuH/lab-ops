@@ -1,10 +1,5 @@
-//! Docker client helpers and container inspection.
-//!
-//! Provides the [`connect`] and [`trim_container_name`] helpers, the
-//! [`DockerClient`] wrapper around the Bollard API, and the pure inspect
-//! parsers [`parse_container_inspect`] and [`parse_port_mappings`] that turn a
-//! docker inspect response into the shared [`ContainerInfo`] and
-//! [`PortMapping`] shapes used by natmap.
+//! Docker client helpers and pure inspect parsers that turn a docker inspect
+//! response into the shared [`ContainerInfo`] and [`PortMapping`] shapes used by natmap.
 
 use std::collections::HashMap;
 use std::net::IpAddr;
@@ -20,7 +15,6 @@ use color_eyre::eyre::WrapErr;
 
 use crate::protocol::TransportProtocol;
 
-/// Connect to the local Docker daemon via the default socket or `DOCKER_HOST` env var.
 pub fn connect() -> Result<Docker> {
     Ok(Docker::connect_with_local_defaults()?)
 }
@@ -32,53 +26,33 @@ pub fn trim_container_name(name: &str) -> &str {
     name.trim_start_matches('/')
 }
 
-// --- Inspection types ---
-
-/// Settings for one network a container is attached to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ContainerNetwork {
-    /// Network name.
     pub name: String,
-    /// IPv4 address of the container on this network.
     pub ip: Option<IpAddr>,
-    /// Gateway address of the container on this network.
     pub gateway: Option<IpAddr>,
 }
 
-/// Metadata about a running Docker container.
-///
-/// The bare `id`, `name`, and `compose_project` fields come from the container
-/// summary; `ip` and `networks` are filled in from network settings when the
-/// inspect (or summary) response carries them.
+/// `id`, `name`, and `compose_project` come from the container summary; `ip`
+/// and `networks` from network settings when the inspect or summary response
+/// carries them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ContainerInfo {
-    /// Full container ID.
     pub id: String,
-    /// Container name (leading `/` stripped).
     pub name: String,
-    /// Docker Compose project name from the `com.docker.compose.project` label.
     pub compose_project: Option<String>,
-    /// Primary container IP: the first attached network (sorted by name) with
-    /// a non-empty address.
+    /// Primary IP: the first attached network, sorted by name, with a non-empty address.
     pub ip: Option<IpAddr>,
-    /// Per-network endpoint settings, sorted by network name.
     pub networks: Vec<ContainerNetwork>,
 }
 
-/// A published port mapping from a host address to a container address.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PortMapping {
-    /// Address the host binds to.
     pub host_addr: SocketAddr,
-    /// Address of the container port behind the mapping.
     pub container_addr: SocketAddr,
-    /// Transport protocol.
     pub proto: TransportProtocol,
 }
 
-// --- Inspect parsing ---
-
-/// Parses a docker inspect response into the shared container shape.
 pub fn parse_container_inspect(inspect: &ContainerInspectResponse) -> ContainerInfo {
     let networks = parse_networks(
         inspect
@@ -173,17 +147,14 @@ fn parse_networks(networks: Option<&HashMap<String, EndpointSettings>>) -> Vec<C
     parsed
 }
 
-/// Parses an IP address string, treating empty strings as absent.
 fn parse_ip(s: Option<&str>) -> Option<IpAddr> {
     s.filter(|s| !s.is_empty()).and_then(|s| s.parse().ok())
 }
 
-/// Returns the first network IP as the container's primary IP.
 fn primary_ip(networks: &[ContainerNetwork]) -> Option<IpAddr> {
     networks.iter().find_map(|n| n.ip)
 }
 
-/// Parses a container port/protocol key (e.g. `"80/tcp"`).
 fn parse_container_port_proto(s: &str) -> Option<(u16, TransportProtocol)> {
     let (port_str, proto_str) = s.split_once('/')?;
 
@@ -212,16 +183,11 @@ fn resolve_host_ips(host_ip: &str) -> Vec<&str> {
     }
 }
 
-// --- Docker client ---
-
-/// Wrapper around the Bollard Docker API client.
 pub struct DockerClient {
     docker: Docker,
 }
 
 impl DockerClient {
-    /// Connect to the local Docker daemon via the default socket or
-    /// `DOCKER_HOST` env var.
     pub fn new() -> Result<Self> {
         let docker = connect()?;
         Ok(DockerClient { docker })
@@ -294,8 +260,6 @@ mod tests {
     use serde_json::from_str;
 
     use super::*;
-
-    // ── Fixtures ──
 
     const INSPECT_SINGLE_NETWORK: &str = r#"{
         "Id": "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90",
@@ -370,7 +334,6 @@ mod tests {
         "Name": "/bare"
     }"#;
 
-    /// Parses a canned inspect JSON document into the bollard response type.
     fn make_inspect(json: &str) -> ContainerInspectResponse {
         from_str(json).expect("canned inspect fixture must deserialize")
     }
@@ -511,7 +474,6 @@ mod tests {
         assert!(info.networks.is_empty());
     }
 
-    // Owns the loop so the test body stays a plain table of rows.
     fn assert_port_mappings(cases: &[(&str, &str, Vec<PortMapping>)]) {
         for (name, json, expected) in cases {
             assert_eq!(

@@ -1,5 +1,3 @@
-//! Docker integration tests for the natmap daemon, run inside a privileged container.
-
 #[cfg(feature = "docker-tests")]
 mod natmap_docker {
     use std::os::unix::fs::PermissionsExt;
@@ -119,18 +117,8 @@ mod natmap_docker {
         );
     }
 
-    /// Kills the job named by `pid` and waits for it to be gone, so a following
-    /// command cannot race a shutdown. `pid` is a shell expression; pass
-    /// `$DAEMON_PID`, captured with `$!`. Never `%1`: that is bash job-control
-    /// syntax, and the container's `sh` is dash, where it resolves to nothing, so
-    /// the kill fails silently, `kill -0 %1` fails the same way, and the liveness
-    /// check below passes on a daemon that is still running. Polling the socket
-    /// instead would break on its first iteration — the socket outlives the
-    /// daemon — and let a shutdown assertion race the shutdown it is meant to
-    /// observe. The kill is `|| true` and stays inside this fragment: as a bare
-    /// `&&` element it would stop the chain, and a job that died on its own would
-    /// skip every assertion after it. The expiry check is an `if`, so a job that
-    /// did exit leaves this fragment at status 0 and the `&&` chain continues.
+    /// Pass `$DAEMON_PID` from `$!`, never `%1`: dash has no job control, so `%1`
+    /// kills nothing and the liveness check passes on a running daemon.
     fn stop_job(pid: &str, signal: &str) -> String {
         format!(
             "kill {signal} {pid} 2>/dev/null || true; for i in $(seq 1 20); do kill -0 {pid} 2>/dev/null || break; sleep 0.2; done; if kill -0 {pid} 2>/dev/null; then echo 'FAIL: {pid} still alive 4s after the kill' >&2; exit 1; fi"
@@ -190,8 +178,6 @@ mod natmap_docker {
             "Hairpin rule missing:\n{out}"
         );
     }
-
-    // --- Tests for flush_all_natmap (crash recovery / shutdown cleanup) ---
 
     /// Daemon startup must flush natmap-commented rules from POSTROUTING.
     #[test]
@@ -478,8 +464,6 @@ mod natmap_docker {
         ]);
     }
 
-    // --- Tests for clear command ---
-
     /// `clear` must remove a deployed DNAT rule.
     #[test]
     fn clear_removes_dnat() {
@@ -588,9 +572,7 @@ mod natmap_docker {
         ]);
     }
 
-    /// Restarting with a persisted state.json must reinstall the stored Docker
-    /// mapping. The test container has no Docker daemon, so this is the VM-boot
-    /// case: dockerd is not up yet, and the chain must not come back empty.
+    /// VM boot: dockerd is not up yet, so the chain is restored from state.json alone.
     #[test]
     fn restart_with_state_reinstalls_mappings_without_docker() {
         run_in_docker(&[
@@ -618,8 +600,6 @@ mod natmap_docker {
             "echo 'PASS'",
         ]);
     }
-
-    // --- Tests for new Port Allocator (IP_FREEBIND) behaviors ---
 
     /// IP_FREEBIND must allow reserving a port on an IP that is not local to the machine.
     #[test]
@@ -748,23 +728,11 @@ mod natmap_docker {
         assert!(out.contains("PASS"), "Local service mapping failed:\n{out}");
     }
 
-    // --- Tests for loopback→container MASQUERADE in install_dockermap ---
-    //
-    // When a Docker mapping binds the host side to a loopback address (either
-    // explicitly with `127.0.0.1` or implicitly via `0.0.0.0` whose OUTPUT DNAT
-    // destination is `127.0.0.1`), locally-generated traffic is DNAT'd to the
-    // container with source IP `127.0.0.1`. The container's SYN-ACK then goes
-    // back to `127.0.0.1` (the container's own loopback), never reaching the
-    // host. natmap must install a POSTROUTING MASQUERADE rule whose source
-    // match is the loopback CIDR so the source IP is rewritten to the Docker
-    // bridge IP and return traffic routes back to the host.
+    // A loopback host-side DNAT leaves the source as 127.0.0.1, which the container
+    // would answer on its own loopback; MASQUERADE -s 127.0.0.0/8 rewrites it back.
 
-    /// A mapping with a loopback host IP MUST install a POSTROUTING MASQUERADE
-    /// rule with `-s 127.0.0.0/8 -d <container_ip>` when the container is on a
-    /// non-loopback network (e.g. a Docker bridge).
-    ///
-    /// Reproduces the Portainer CE timeout bug: `127.0.0.1:32771 → 172.18.0.2:9000`
-    /// hung because the loopback→container MASQUERADE was missing.
+    /// `-s 127.0.0.0/8 -d <container_ip>` MASQUERADE is required when the host side
+    /// is loopback and the container network is a non-loopback bridge.
     #[test]
     fn docker_mapping_loopback_host_installs_loopback_masquerade() {
         let out = run_in_docker(&[

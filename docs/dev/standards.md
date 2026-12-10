@@ -6,8 +6,6 @@ This document defines the canonical coding standards for the `lab-ops` workspace
 
 **Every crate in the workspace must use edition `"2024"`.**
 
-- `Cargo.toml` field: `edition = "2024"`
-
 
 ## 2. Module Structure
 
@@ -15,14 +13,6 @@ This document defines the canonical coding standards for the `lab-ops` workspace
 
 Every workspace crate must have a `src/lib.rs` that declares all modules with `pub` visibility only when the module is part of the crate's public API.
 
-```rust
-// lib.rs — canonical form
-pub mod cli;           // exported: consumed by the root binary
-mod config;            // internal
-mod consul;
-mod daemon;
-// ...
-```
 
 ### 2.2. Subcommand Implementations
 
@@ -39,8 +29,6 @@ src/
     └── dockernet.rs
 ```
 
-`natmap` keeps its full CLI definition inside its own `src/` and is integrated into the root CLI via `#[command(flatten)]`.
-
 ### 2.3. File Naming
 
 - Module files: `snake_case.rs` (e.g., `nginx_daemon.rs`, `port_allocator.rs`)
@@ -54,20 +42,11 @@ src/
 - **Name**: `Command` (singular, unprefixed)
 - **Variants**: `PascalCase`
 
-```rust
-pub enum Command {
-    Cf2Ansible { zone_file: PathBuf, zone_name: Option<String> },
-    ForwardingSync { consul_addr: String },
-}
-```
 
 ### 3.2. CLI Subcommand String Names
 
 Use constants in the root crate's `cli.rs` for subcommand name strings. Workspace crates may use inline strings or follow the same pattern.
 
-```rust
-pub const CMD_FORWARD: &str = "forward";
-```
 
 ### 3.3. Structs, Enums, Traits
 
@@ -98,20 +77,6 @@ All test functions must follow one convention:
 | Separator | Single underscore `_` |
 | `<scenario>` | What is being tested (snake_case, descriptive) |
 
-Examples:
-```
-parse_minimal_config
-parse_full_config
-resolve_overrides_default
-allocate_port_assigns_unique
-format_ips_single
-format_ips_none
-build_consul_service_with_forwarding
-build_consul_service_udp_check
-```
-
-
-
 
 ## 4. Error Handling
 
@@ -121,17 +86,6 @@ build_consul_service_udp_check
 
 > **Exception — typed client errors**: `crates/natmap/src/utils.rs` defines `NatmapError` (hand-implemented `Display` + `std::error::Error`, no `thiserror`). It exists so natmap's public `client` module and `apply` can match daemon status codes (`BadRequest`/`NotFound`/`Conflict`/`Unavailable`, etc.) without parsing error strings. `request_json` returns `Result<T, NatmapError>`; library code converts via `?` (color_eyre `Report: From<E: StdError>`). This is the one deliberate exception to §4.1/§4.2 — internal code paths still use `color_eyre::Result`.
 
-```rust
-use color_eyre::eyre::Result;
-use color_eyre::eyre::{bail, eyre};
-
-fn example() -> Result<()> {
-    if something_wrong {
-        bail!("descriptive error: {details}");
-    }
-    Ok(())
-}
-```
 
 ### 4.2. Custom Error Types → Delete
 
@@ -152,10 +106,6 @@ All `run_cli` functions must:
 - Let the caller (root `main.rs`) handle the exit code
 - Accept a `use_color: bool` parameter for table styling
 
-```rust
-pub async fn run_cli(cli: Cli, use_color: bool) -> Result<()> { ... }
-```
-
 
 ## 5. Documentation
 
@@ -163,12 +113,6 @@ pub async fn run_cli(cli: Cli, use_color: bool) -> Result<()> { ... }
 
 **Every `.rs` file must start with a `//!` module-level doc comment** describing the module's purpose and contents.
 
-```rust
-//! TCP socket-based port reservation.
-//!
-//! The [`PortAllocator`] binds a `TcpListener` to each allocated port
-//! to prevent the kernel from reassigning it.
-```
 
 ### 5.2. Public Item Docs
 
@@ -184,15 +128,6 @@ Minimum: one sentence describing what it does. Preferred: description + example 
 
 Use `// --- Section Name ---` delimiters to separate logical sections within large files (>200 lines). This is mandatory for `daemon.rs`, `api.rs`, `command.rs`.
 
-```rust
-// --- Static NAT handlers ---
-
-pub async fn add_dnat(...) -> Result<()> { ... }
-
-// --- Docker handlers ---
-
-pub async fn add_mapping(...) -> Result<()> { ... }
-```
 
 ### 5.4. No Redundant/Obvious Comments
 
@@ -207,28 +142,14 @@ pub async fn add_mapping(...) -> Result<()> { ... }
 
 `use crate::models::*;` is forbidden. Import each item explicitly.
 
-```rust
-// Good
-use crate::models::{DnatConfig, DaemonState, PortMappingRequest};
-
-// Forbidden
-use crate::models::*;
-```
 
 ### 6.2. No Redundant Module Imports
 
-```rust
-use crate::consul::ConsulClient;  // specific item
-use crate::consul;                // FORBIDDEN: redundant module import
-```
 
 If you need the module itself (e.g., `consul::SomeType`), import only the module. If you need specific items, import only those items. Not both.
 
 ### 6.3. No Trait Imports as `_`
 
-```rust
-use clap::Parser as _;   // FORBIDDEN
-```
 
 Unused trait imports should be removed. If a trait is needed for its methods, import it by name.
 
@@ -291,14 +212,6 @@ Every non-trivial public function must have at least one test. "Happy path" cove
 
 ### 8.2. Runtime Builder Pattern
 
-```rust
-use tokio::runtime::Builder;
-
-let rt = Builder::new_multi_thread()
-    .enable_all()
-    .build()?;
-rt.block_on(async_fn())?;
-```
 
 For quick subcommands that don't need parallelism, `new_current_thread()` is acceptable.
 
@@ -313,9 +226,6 @@ Workspace crates are libraries. Their `run_cli` functions are `async fn` — nev
 
 **All crates use `tracing` for logging.** `println!()` / `eprintln!()` are only for user-facing output (e.g., `check_config()` output, CLI tables).
 
-```rust
-use tracing::{info, warn, error, debug, trace};
-```
 
 ### 9.2. Subscriber Initialization
 
@@ -323,14 +233,6 @@ use tracing::{info, warn, error, debug, trace};
 - Workspace crate entry functions must NOT initialize tracing.
 - Use `RUST_LOG` env var for filtering. Default: `info`.
 
-```rust
-tracing_subscriber::fmt()
-    .with_env_filter(
-        tracing_subscriber::EnvFilter::try_from_default_env()
-            .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
-    )
-    .init();
-```
 
 ### 9.3. Log Levels
 
@@ -346,19 +248,6 @@ tracing_subscriber::fmt()
 
 **No string interpolation in messages.** The message is a static label. All variable data goes in fields.
 
-```rust
-// WRONG
-info!("Docker event received: {} on container {}", action, id);
-
-// CORRECT
-info!(
-    container.id = %id,
-    container.name = %name,
-    event.action = %action,
-    event.type   = %typ,
-    "docker event received"
-);
-```
 
 Field sigils:
 - `%value` — Display (strings, IDs, IPs, ports)
@@ -406,13 +295,6 @@ daemon                  ← long-lived, fields: daemon="natmap", socket.path
 
 All crates that share a dependency must use the same version specifier. Prefer `"major.minor"` (e.g., `"0.12"`) for stability, pin to full semver (`"1.52.2"`) only when a specific patch is required.
 
-| Dependency | Specifier |
-|---|---|
-| `tokio` | `"1"` with `features = ["full"]` |
-| `serde` | `"1"` with `features = ["derive"]` |
-| `clap` | `"4"` with `features = ["derive"]` |
-| `reqwest` | `"0.12"` with `features = ["json"]` |
-| `color_eyre` | `"0.6"` |
 
 ### 10.2. Workspace Dependencies
 

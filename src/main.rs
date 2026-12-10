@@ -1,7 +1,3 @@
-//! Binary entrypoint for lab-ops.
-//!
-//! Parses CLI arguments and dispatches to the appropriate subcommand handler.
-
 use std::io::IsTerminal;
 use std::io::Write;
 use std::path::Path;
@@ -23,7 +19,6 @@ fn main() -> Result<()> {
 
     let cli = Cli::parse();
 
-    // RUST_LOG wins; otherwise --verbose count picks the level.
     let filter = if let Ok(rust_log) = std::env::var("RUST_LOG") {
         tracing_subscriber::EnvFilter::new(rust_log)
     } else {
@@ -98,7 +93,6 @@ fn main() -> Result<()> {
     Ok(())
 }
 
-/// Generate shell completion script for the given shell, optionally writing to `dir`.
 fn generate_completions(shell: clap_complete::Shell, dir: Option<&Path>) -> Result<()> {
     use clap_complete::env::EnvCompleter;
 
@@ -145,7 +139,6 @@ fn generate_completions(shell: clap_complete::Shell, dir: Option<&Path>) -> Resu
     Ok(())
 }
 
-/// Return the filename convention for a given shell's completion file.
 fn completion_filename(shell: clap_complete::Shell, bin_name: &str) -> String {
     match shell {
         clap_complete::Shell::Bash => bin_name.to_string(),

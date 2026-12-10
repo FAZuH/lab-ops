@@ -1,5 +1,3 @@
-//! End-to-end test for the `cf2ansible` zone-to-Ansible conversion.
-
 use std::process::Command;
 
 use serde::Deserialize;
@@ -42,10 +40,6 @@ const ZONE_FILES: [&str; 4] = [
     "domain3.com.txt",
 ];
 
-/// The Ansible tasks the binary emitted for one zone file, parsed into the
-/// structure the playbook carries. Every assertion reads a field, so a
-/// reformat of the emitter — indentation, quoting, key order — cannot change
-/// the outcome.
 struct Tasks {
     zone: String,
     tasks: Vec<Task>,
@@ -81,7 +75,6 @@ impl Tasks {
         self.tasks.iter().filter(|t| t.dns.rtype == rtype).count()
     }
 
-    /// Every task of `rtype` whose record name is `record`, ordered as emitted.
     fn matching(&self, rtype: &str, record: &str) -> Vec<&DnsArgs> {
         self.tasks
             .iter()
@@ -90,7 +83,6 @@ impl Tasks {
             .collect()
     }
 
-    /// The single task of `rtype` for `record`, or a panic naming what is there.
     fn task(&self, rtype: &str, record: &str) -> &DnsArgs {
         let mut found = self.matching(rtype, record).into_iter();
         let task = found
@@ -104,8 +96,6 @@ impl Tasks {
         task
     }
 
-    /// The `field` of every matching task, sorted so the assertion does not
-    /// depend on the order the zone file listed them in.
     fn field<T: Ord + Copy>(
         &self,
         rtype: &str,
@@ -145,9 +135,6 @@ fn cf2ansible_every_task_carries_shared_module_args() {
     }
 }
 
-/// One task per non-SOA record, with the per-type tally the zone file implies.
-/// `A` and `AAAA` are counted from the parsed `type` field, so neither can
-/// mask the other.
 #[test]
 fn cf2ansible_record_type_counts() {
     let expected: &[(&str, &[(&str, usize)])] = &[
@@ -213,8 +200,6 @@ fn cf2ansible_record_type_counts() {
     }
 }
 
-/// The apex keeps the zone name as its record name; only the SRV and TLSA
-/// labels collapse to `@`.
 #[test]
 fn cf2ansible_apex_record_name() {
     let t = Tasks::new("domain1.id.txt");

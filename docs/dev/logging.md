@@ -129,6 +129,3 @@ daemon                  ← long-lived, fields: daemon="natmap", socket.path
 
 The Docker event stream is high-volume. **Every raw Docker event MUST be logged at `debug!` or lower, never `info!`.**
 
-## 6. Subscriber initialization
-
-The subscriber is initialized once in the root `src/main.rs`. Workspace crates never initialize tracing. Use `RUST_LOG` env var for filtering.
