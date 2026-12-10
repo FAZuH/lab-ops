@@ -112,19 +112,12 @@ impl NatmapClient {
 #[cfg(test)]
 mod tests {
     use std::net::SocketAddr;
-    
     use std::sync::Arc;
 
-    
-    
-    
     use lab_ops_lab_lib::TransportProtocol;
-    
-    
 
     use super::*;
     use crate::daemon::AppState;
-    
     use crate::daemon::tests::FakeIptables;
     use crate::daemon::tests::spawn_daemon;
     use crate::daemon::tests::test_app_state_with;
