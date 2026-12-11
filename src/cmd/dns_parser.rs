@@ -73,9 +73,16 @@ pub fn strip_zone(fqdn: &str, zone: &str) -> String {
     }
 
     let suffix = format!(".{zone}");
-    if fqdn.to_lowercase().ends_with(&suffix.to_lowercase()) {
-        let end = fqdn.len() - suffix.len();
-        return fqdn[..end].to_string();
+    let suffix_lower = suffix.to_lowercase();
+    if fqdn.to_lowercase().ends_with(&suffix_lower) {
+        // Case folding can change byte lengths, so the split point is the
+        // char boundary whose tail folds to the suffix — never an offset
+        // computed from the folded lengths.
+        for end in (0..fqdn.len()).rev() {
+            if fqdn.is_char_boundary(end) && fqdn[end..].to_lowercase() == suffix_lower {
+                return fqdn[..end].to_string();
+            }
+        }
     }
 
     fqdn.to_string()
@@ -86,7 +93,7 @@ pub fn parse_srv_name(fqdn: &str, zone: &str) -> (String, String, String) {
     let zone = zone.trim_end_matches('.');
 
     if record_part == zone {
-        return (zone.to_string(), "_unknown".to_string(), "_tcp".to_string());
+        return (zone.to_string(), "unknown".to_string(), "tcp".to_string());
     }
 
     let parts: Vec<&str> = record_part.split('.').collect();
@@ -94,13 +101,13 @@ pub fn parse_srv_name(fqdn: &str, zone: &str) -> (String, String, String) {
     let service = if !parts.is_empty() && parts[0].starts_with('_') {
         parts[0][1..].to_string()
     } else {
-        "_unknown".to_string()
+        "unknown".to_string()
     };
 
     let proto = if parts.len() >= 2 && parts[1].starts_with('_') {
         parts[1][1..].to_string()
     } else {
-        "_tcp".to_string()
+        "tcp".to_string()
     };
 
     let remaining = if parts.len() > 2 {
@@ -404,14 +411,14 @@ www.example.com. 300 IN CNAME example.com.";
     fn parse_srv_name_apex() {
         let (name, service, proto) = parse_srv_name("example.com.", "example.com.");
         assert_eq!(name, "example.com");
-        assert_eq!(service, "_unknown");
-        assert_eq!(proto, "_tcp");
+        assert_eq!(service, "unknown");
+        assert_eq!(proto, "tcp");
     }
 
     #[test]
     fn parse_srv_name_no_service_underscore() {
         let (_name, service, proto) = parse_srv_name("sip._tcp.example.com.", "example.com.");
-        assert_eq!(service, "_unknown");
+        assert_eq!(service, "unknown");
         assert_eq!(proto, "tcp");
     }
 
