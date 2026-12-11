@@ -540,6 +540,20 @@ pub fn plan(
     };
 
     for wanted in declared {
+        // An exact match needs no action, even when a wildcard or otherwise
+        // shadowing mapping sorts ahead of it in the holds() search below.
+        let exact = live.iter().any(|m| {
+            m.owner.as_deref() == Some(wanted.service.as_str())
+                && m.host_ip == wanted.host_ip
+                && m.host_port == wanted.port
+                && m.target_ip == wanted.target_ip
+                && m.target_port == wanted.port
+                && m.proto == wanted.proto
+        });
+        if exact {
+            continue;
+        }
+
         match live.iter().find(|m| holds(m, &wanted.host_ip, wanted.port)) {
             None => plan.create.push(wanted.clone()),
             Some(m) if m.owner.as_deref() == Some(wanted.service.as_str()) => {

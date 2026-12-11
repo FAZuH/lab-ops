@@ -75,6 +75,11 @@ impl PortAllocator {
             match self.allocate_once(addr, proto).await {
                 Ok(()) => return Ok(()),
                 Err(e) => {
+                    // A reservation already in the map is a genuine conflict,
+                    // not bind lag; fail fast instead of retrying it.
+                    if self.is_allocated(addr).await {
+                        return Err(e);
+                    }
                     last = Some(e);
                     if attempt + 1 < ATTEMPTS {
                         tokio::time::sleep(BACKOFF).await;
@@ -86,6 +91,10 @@ impl PortAllocator {
     }
 
     async fn allocate_once(&self, addr: SocketAddr, proto: TransportProtocol) -> Result<()> {
+        if self.sockets.read().await.contains_key(&addr) {
+            return Err(eyre!("Failed to reserve {addr}: already reserved"));
+        }
+
         let socket_type = match proto {
             TransportProtocol::Tcp => Type::STREAM,
             TransportProtocol::Udp => Type::DGRAM,
@@ -112,11 +121,12 @@ impl PortAllocator {
                 let listener = TcpListener::from_std(std_listener)
                     .map_err(|e| eyre!("Failed to create tokio listener for {addr}: {e}"))?;
 
+                let mut sockets = self.sockets.write().await;
+                if sockets.contains_key(&addr) {
+                    return Err(eyre!("Failed to reserve {addr}: already reserved"));
+                }
+                sockets.insert(addr, ReservedSocket::Tcp(listener));
                 info!("Reserved {addr} (TCP)");
-                self.sockets
-                    .write()
-                    .await
-                    .insert(addr, ReservedSocket::Tcp(listener));
             }
             TransportProtocol::Udp => {
                 // UDP is connectionless — no listen() needed.
@@ -128,11 +138,12 @@ impl PortAllocator {
                 let udp_socket = UdpSocket::from_std(std_socket)
                     .map_err(|e| eyre!("Failed to create tokio UdpSocket for {addr}: {e}"))?;
 
+                let mut sockets = self.sockets.write().await;
+                if sockets.contains_key(&addr) {
+                    return Err(eyre!("Failed to reserve {addr}: already reserved"));
+                }
+                sockets.insert(addr, ReservedSocket::Udp(udp_socket));
                 info!("Reserved {addr} (UDP)");
-                self.sockets
-                    .write()
-                    .await
-                    .insert(addr, ReservedSocket::Udp(udp_socket));
             }
         }
 
@@ -302,6 +313,49 @@ mod tests {
         // the kernel rule that services it.
         let bound = std::net::TcpListener::bind(addr);
         assert!(bound.is_ok(), "a claim must not hold a listener: {bound:?}");
+    }
+
+    #[tokio::test]
+    async fn allocate_refuses_an_address_already_reserved() {
+        let allocator = PortAllocator::new();
+        let addr = loopback(test_ports(1)[0]);
+        allocator
+            .allocate(addr, TransportProtocol::Tcp)
+            .await
+            .unwrap();
+
+        assert!(
+            allocator
+                .allocate(addr, TransportProtocol::Tcp)
+                .await
+                .is_err()
+        );
+        assert!(
+            allocator
+                .allocate(addr, TransportProtocol::Udp)
+                .await
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn allocate_refuses_a_claimed_address() {
+        let allocator = PortAllocator::new();
+        let addr = loopback(test_ports(1)[0]);
+        allocator.claim(addr).await.unwrap();
+
+        assert!(
+            allocator
+                .allocate(addr, TransportProtocol::Tcp)
+                .await
+                .is_err()
+        );
+        assert!(
+            allocator
+                .allocate(addr, TransportProtocol::Udp)
+                .await
+                .is_err()
+        );
     }
 
     #[tokio::test]
