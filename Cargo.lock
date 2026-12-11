@@ -916,7 +916,6 @@ dependencies = [
  "regex",
  "serde",
  "serde_yaml",
- "tear-pbt",
  "tempfile",
  "tokio",
  "tracing-subscriber",
@@ -956,12 +955,20 @@ dependencies = [
  "proptest",
  "serde",
  "serde_json",
- "tear-pbt",
  "tempfile",
  "tokio",
  "tower-service",
  "tracing",
  "tracing-test",
+]
+
+[[package]]
+name = "lab-ops_tear-tests"
+version = "0.1.0"
+dependencies = [
+ "lab-ops",
+ "lab-ops_natmap",
+ "tear-pbt",
 ]
 
 [[package]]
