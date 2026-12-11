@@ -60,6 +60,7 @@ lab-ops_lab-lib = { workspace = true }
 lab-ops_natmap = { workspace = true }
 
 [dev-dependencies]
+tear-pbt = { git = "https://github.com/anomalyco/tear" }
 serde = { workspace = true }
 serde_yaml = "0.9"
 tempfile = { workspace = true }
