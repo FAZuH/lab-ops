@@ -29,5 +29,6 @@ uninlined_format_args = "warn"
 new_without_default = "allow"
 [dev-dependencies]
 proptest = { workspace = true }
+tear-pbt = { git = "https://github.com/anomalyco/tear" }
 tracing-test = { workspace = true }
 tempfile = { workspace = true }

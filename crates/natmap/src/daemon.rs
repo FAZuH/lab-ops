@@ -1,12 +1,3 @@
-//! Natmap daemon — HTTP API server over Unix socket.
-//!
-//! The daemon is the central authority for all iptables NAT rules. It:
-//!
-//! - Hosts an HTTP API on a Unix socket (`/run/natmap.sock`)
-//! - Discovers Docker container ports on start/stop events
-//! - Persists state to JSON and recovers after crashes
-//! - Prevents port conflicts using [`PortAllocator`]
-
 use std::collections::HashMap;
 use std::collections::HashSet;
 use std::fs;
@@ -69,17 +60,11 @@ use crate::models::is_locally_delivered;
 use crate::models::is_service_mapping_key;
 use crate::policy_route::PolicyRouteManager;
 
-/// First delay of the Docker reconnect backoff; each failed probe doubles the
-/// delay until it reaches [`DOCKER_RETRY_MAX`].
 const DOCKER_RETRY_MIN: Duration = Duration::from_secs(1);
-/// Cap of the Docker reconnect backoff: probes continue indefinitely, at most
-/// one per this interval once the ramp has topped out.
 const DOCKER_RETRY_MAX: Duration = Duration::from_secs(30);
 
-/// Shared application state held by all Axum route handlers.
 #[derive(Clone)]
 pub struct AppState {
-    /// The in-memory daemon state.
     pub daemon_state: Arc<RwLock<DaemonState>>,
     pub iptables: Arc<dyn Iptables>,
     pub policy_route: Arc<PolicyRouteManager>,
@@ -92,30 +77,21 @@ pub struct AppState {
     /// a handler mutating state/ports/iptables mid-reload would be discarded,
     /// orphaned past the flush, or racing `deallocate_all`.
     pub mutation_lock: Arc<Mutex<()>>,
-    /// Filesystem path for persisting state to JSON.
     pub state_path: PathBuf,
     pub socket_path: PathBuf,
-    /// Group name owning the natmap socket.
     pub socket_group: String,
-    /// Auto-incrementing ID counter for mapping entries.
     pub next_id: Arc<AtomicU64>,
-    /// Port reservation system for conflict prevention.
     pub ports: Arc<PortAllocator>,
 }
 
 impl AppState {
-    /// Returns the next unique mapping ID and advances the counter.
     pub fn allocate_id(&self) -> u64 {
         self.next_id.fetch_add(1, Ordering::SeqCst)
     }
 
-    /// Writes the current daemon state to disk (atomically via a temp file).
-    ///
-    /// Returns an error, and logs it, when the state cannot be serialized or
-    /// the file cannot be written/replaced — never an empty or partial file —
-    /// so `reload` cannot report success while the file disagrees with the
-    /// rules it just installed. Handlers ignore the returned error (already
-    /// logged); `reload` propagates it.
+    /// Writes the state atomically via a temp file, never an empty or partial file.
+    /// Returns an error (and logs it) on failure, so `reload` cannot report success while the file
+    /// disagrees with the rules it just installed; handlers ignore it because it is already logged.
     pub async fn persist(&self) -> Result<()> {
         let serialized = {
             let lock = self.daemon_state.read().await;
@@ -152,16 +128,11 @@ impl AppState {
     }
 }
 
-/// JSON error response returned by the daemon API on failures.
 #[derive(Debug, Serialize)]
 pub struct ErrorResponse {
     pub error: String,
 }
 
-/// Builds the HTTP API router for the daemon.
-///
-/// Exposed separately from [`Daemon::new`] so tests can serve the same router
-/// over a temporary Unix socket without touching iptables or Docker.
 pub fn build_router(state: AppState) -> Router {
     Router::new()
         .route("/mappings", get(list_mappings))
@@ -182,8 +153,6 @@ pub fn build_router(state: AppState) -> Router {
         .with_state(state)
 }
 
-/// The natmap daemon: iptables owner, state holder, and HTTP server over a
-/// Unix socket.
 #[derive(Clone)]
 pub struct Daemon {
     state: AppState,
@@ -191,8 +160,6 @@ pub struct Daemon {
 }
 
 impl Daemon {
-    /// Builds the daemon and its iptables chains. Fails when the chains cannot be
-    /// created; Docker is optional and its absence only disables Docker discovery.
     pub async fn new(
         socket_path: PathBuf,
         state_path: PathBuf,
@@ -245,11 +212,6 @@ impl Daemon {
         })
     }
 
-    /// Runs the natmap daemon with explicit paths for the socket, state file, and group.
-    ///
-    /// Sets up iptables chains, loads persisted state, spawns the Docker
-    /// maintenance task, installs a Ctrl-C handler for clean shutdown, and
-    /// starts the HTTP API server.
     #[tracing::instrument(skip_all, fields(daemon = "natmap", socket.path = %self.state.socket_path.display()))]
     pub async fn run(&self) -> Result<()> {
         // `false` here means the startup reload could not reach Docker: the
@@ -320,13 +282,8 @@ impl Daemon {
         }
     }
 
-    /// Loads persisted state from disk and reconciles with the current system state.
-    ///
-    /// Flushes iptables rules, releases old port reservations, and re-installs
-    /// rules for surviving containers and static configurations. When Docker
-    /// is unreachable, persisted Docker mappings are reinstalled from their
-    /// stored addresses instead of being dropped. Returns whether the Docker
-    /// reconcile ran, so [`Daemon::run`] can hand that to the maintenance task.
+    /// Returns whether the Docker reconcile ran; when Docker is unreachable, persisted mappings
+    /// are reinstalled from their stored addresses instead of dropped.
     #[tracing::instrument(skip_all, fields(mappings.count = tracing::field::Empty, dnats.count = tracing::field::Empty))]
     pub async fn reload(&self) -> Result<bool> {
         // Held for the whole reload: flush → deallocate → reconcile → state
@@ -372,7 +329,6 @@ impl Daemon {
         Ok(docker_reconciled)
     }
 
-    /// Handles a single Docker event, creating the required span.
     #[tracing::instrument(skip_all, fields(container.id = tracing::field::Empty, event.action = tracing::field::Empty))]
     pub async fn handle_docker_event(&self, event: bollard::models::EventMessage, docker: &Docker) {
         tracing::trace!(?event, "raw docker event");
@@ -430,13 +386,7 @@ impl Daemon {
         }
     }
 
-    /// Listens for Docker container events and automatically manages port mappings.
-    ///
-    /// On `start` / `network connect`: discovers published ports and installs rules.
-    /// On `die` / `kill` / `network disconnect`: removes all rules for the container.
-    ///
-    /// Returns when the event stream ends (dockerd restart or outage); the
-    /// caller resubscribes after re-verifying the connection.
+    /// Returns when the event stream ends (dockerd restart or outage); the caller resubscribes after re-verifying.
     async fn listen_docker_events(&self, docker: &Docker) -> Result<()> {
         let opts = EventsOptions {
             since: None,
@@ -459,17 +409,8 @@ impl Daemon {
         Ok(())
     }
 
-    // --- Docker maintenance ---
-
-    /// Keeps the Docker integration alive for the daemon's lifetime.
-    ///
-    /// `docker_live` reports whether the startup reload already reconciled
-    /// against a serving Docker daemon. When it did not — Docker was missing
-    /// or not yet serving — this waits it out with capped backoff and reloads
-    /// to reconcile once it answers. Whenever the event stream ends (dockerd
-    /// restart or outage), it re-verifies the connection, reloads, and
-    /// resubscribes, so container events are never silently lost again. Runs
-    /// until the process exits.
+    /// Keeps the Docker integration alive: waits out an unreachable Docker with capped backoff,
+    /// reloads once it answers, and resubscribes whenever the event stream ends.
     async fn maintain_docker(&self, mut docker_live: bool) {
         let mut delay = DOCKER_RETRY_MIN;
         loop {
@@ -495,18 +436,12 @@ impl Daemon {
             if let Err(e) = self.listen_docker_events(&docker).await {
                 tracing::warn!(error = %format!("{e:#}"), "docker event stream ended, resubscribing");
             }
-            // The stream only ends when dockerd went away or restarted:
-            // re-verify (a reload reconciles whatever changed) before listening.
+            // The stream only ends when dockerd went away or restarted: reload before listening again.
             docker_live = false;
         }
     }
 
-    /// Verifies the stored Docker client answers the API, connecting first
-    /// when there is none.
-    ///
-    /// Returns the serving client, or `None` after clearing the slot, so a
-    /// handle built before the socket existed (or after dockerd died) is not
-    /// reused forever.
+    /// Returns the serving client, or `None` after clearing the slot, so a dead handle is not reused forever.
     async fn reconnect_docker(&self) -> Option<Docker> {
         let candidate = match self.state.docker.read().await.clone() {
             Some(d) => d,
@@ -563,10 +498,6 @@ impl Daemon {
         let _ = state.persist().await;
     }
 
-    /// Allocates and installs rules for a container's freshly discovered mappings.
-    ///
-    /// Ports held by a stale mapping of the same container are released first;
-    /// ports held by other active containers are skipped.
     async fn apply_discovered_mappings(
         &self,
         container_id: &str,
@@ -598,7 +529,6 @@ impl Daemon {
         assigned
     }
 
-    /// Create daemon state from [`AppState::state_path`] if exists, otherwise create default.
     fn create_daemon_state(&self) -> Result<DaemonState> {
         if !self.state.state_path.exists() {
             return Ok(DaemonState::default());
@@ -617,15 +547,8 @@ impl Daemon {
         })
     }
 
-    /// Re-verifies and reinstalls a tracked mapping, dropping it on failure.
-    ///
-    /// `current_ip` is the container's re-inspected primary IP, when Docker
-    /// could report one. A changed IP retargets the rule in place; an unknown
-    /// IP keeps the stored address — the container is running (the caller
-    /// checked), so the rule must come back rather than be dropped for a
-    /// Docker hiccup. Returns `Some(mapping)` when the mapping was kept,
-    /// `None` when it was dropped (port held elsewhere, allocation failure, or
-    /// install failure).
+    /// A changed IP retargets the rule in place; an unknown IP keeps the stored address, because the
+    /// container is running and the rule must come back rather than be dropped for a Docker hiccup.
     async fn reconcile_tracked_mapping(
         &self,
         container_id: &str,
@@ -658,7 +581,6 @@ impl Daemon {
         Some(m)
     }
 
-    /// Allocates and installs mappings for a container not tracked in persisted state.
     async fn ensure_container_mappings(
         &self,
         container_id: &str,
@@ -678,13 +600,8 @@ impl Daemon {
         installed
     }
 
-    /// Reconciles persisted Docker mappings against the live Docker daemon.
-    ///
-    /// Returns whether the Docker reconcile ran. When Docker is unreachable —
-    /// no client yet, or the API does not answer — the persisted mappings are
-    /// reinstalled from their stored addresses instead
-    /// ([`Daemon::install_persisted_mappings`]), so a Docker outage at startup
-    /// never leaves the flushed chain empty.
+    /// When Docker is unreachable, persisted mappings are reinstalled from their stored addresses,
+    /// so a Docker outage at startup never leaves the flushed chain empty. Returns whether it ran.
     async fn reconcile_docker_portmaps(&self, daemon_state: &mut DaemonState) -> Result<bool> {
         let docker = self.state.docker.read().await.clone();
         let Some(docker) = docker else {
@@ -701,14 +618,8 @@ impl Daemon {
         }
     }
 
-    /// Reinstalls every persisted mapping from its stored addresses, without
-    /// Docker to verify against.
-    ///
-    /// Used when Docker is unreachable during reload: the chain was just
-    /// flushed, so each persisted mapping must be reinstalled as recorded or
-    /// its rules silently vanish until the next Docker reconcile. Mappings
-    /// whose ports cannot be reserved are dropped with a warning, and the id
-    /// counter is advanced past the highest persisted id.
+    /// Reinstalls every persisted mapping from its stored addresses when Docker is unreachable, or the
+    /// flushed chain stays empty; a mapping whose port cannot be reserved is dropped with a warning.
     async fn install_persisted_mappings(&self, daemon_state: &mut DaemonState) {
         let mut keep: HashMap<String, Vec<DockerPortMap>> = HashMap::new();
         for (container_id, maps) in daemon_state.mapping.drain() {
@@ -792,16 +703,8 @@ impl Daemon {
         Ok(())
     }
 
-    /// Reconciles the persisted mapping entries against the containers running now.
-    ///
-    /// A declared entry (keyed by a service, see [`is_service_mapping_key`])
-    /// answers on an address this node owns, outlives every container, and is
-    /// removed only by an apply that stops declaring the port. It is therefore
-    /// replayed from its stored addresses and kept whatever Docker reports. A
-    /// container entry is kept only while its container runs, re-targeted at
-    /// the container's current address.
-    ///
-    /// Returns the surviving entries; the caller owns the state swap.
+    /// A declared entry (service key) is replayed from its stored addresses and kept whatever Docker
+    /// reports; a container entry is kept only while its container runs, re-targeted at its current address.
     async fn reconcile_persisted_entries(
         &self,
         daemon_state: &mut DaemonState,
@@ -902,21 +805,12 @@ impl Daemon {
     }
 }
 
-// --- Ensure primitives ---
-
-/// A static NAT rule whose ports must be reserved before installation.
 enum StaticRule<'a> {
-    /// Static DNAT rule.
     Dnat(&'a DnatConfig),
-    /// Static hairpin rule.
     Hairpin(&'a HairpinConfig),
 }
 
-/// Reserves the host port for a Docker mapping and installs its rules.
-///
-/// A mapping to a locally delivered destination holds a claim, not a listener
-/// (see [`reserve_mapping_addr`]). On install failure the reservation is
-/// released before the error is returned.
+/// On install failure the reservation is released before the error is returned.
 async fn ensure_docker_mapping(
     ports: &PortAllocator,
     iptables: &dyn Iptables,
@@ -958,10 +852,7 @@ pub(crate) async fn reserve_mapping_addr(
     }
 }
 
-/// Reserves the ports for a static rule and installs its rules.
-///
-/// Ports already reserved elsewhere are skipped. On any failure all ports
-/// reserved by this call are released before the error is returned.
+/// Ports already reserved elsewhere are skipped; on failure every port reserved by this call is released.
 async fn ensure_static_rule(
     ports: &PortAllocator,
     iptables: &dyn Iptables,
@@ -1010,14 +901,8 @@ async fn ensure_static_rule(
     Ok(())
 }
 
-/// Looks up whether `host_addr` is claimed by a container other than
-/// Returns the persisted ID of a *container* that still holds `host_addr`, when
-/// it is not `new_container_id`.
-///
-/// A declared mapping is not a container: it answers on an address this node
-/// owns and only an apply removes it, so it is never resolved as stale. When a
-/// container publishes on a port the declaration owns, the declaration keeps
-/// it and the container's mapping is skipped.
+/// Returns the persisted container ID holding `host_addr`, when it is not `new_container_id`.
+/// A declared mapping (service key) is never resolved as stale: only an apply removes it.
 async fn resolve_stale_container(
     daemon_state: &Arc<RwLock<DaemonState>>,
     host_addr: SocketAddr,
@@ -1032,10 +917,6 @@ async fn resolve_stale_container(
     })
 }
 
-/// Returns container IDs that are running but have no tracked port mappings.
-///
-/// Used during daemon reload to discover containers that started while the
-/// daemon was down.
 fn untracked_container_ids<'a>(
     running_ids: &'a HashSet<String>,
     tracked_ids: &'a HashSet<String>,
@@ -1047,7 +928,6 @@ fn untracked_container_ids<'a>(
         .collect()
 }
 
-/// The next free mapping id: one past the highest id the state holds.
 fn next_mapping_id(mapping: &HashMap<String, Vec<DockerPortMap>>) -> u64 {
     mapping
         .values()
@@ -1113,7 +993,6 @@ pub(crate) mod tests {
     use crate::models::service_mapping_key;
     use crate::policy_route::PolicyRouteManager;
 
-    /// Records iptables operations without touching the host firewall.
     #[derive(Default)]
     pub(crate) struct FakeIptables {
         installed_mappings: Mutex<Vec<DockerPortMap>>,
@@ -1129,22 +1008,18 @@ pub(crate) mod tests {
     }
 
     impl FakeIptables {
-        /// Sets the iptables-save output lines the fake will report.
         pub(crate) fn set_rules_lines(&self, lines: Vec<String>) {
             *self.rules_lines.lock().unwrap() = lines;
         }
 
-        /// Every mapping the fake iptables was asked to install.
         pub(crate) fn installed_mappings(&self) -> Vec<DockerPortMap> {
             self.installed_mappings.lock().unwrap().clone()
         }
 
-        /// Every mapping the fake iptables was asked to remove.
         pub(crate) fn removed_mappings(&self) -> Vec<DockerPortMap> {
             self.removed_mappings.lock().unwrap().clone()
         }
 
-        /// Every dnat config the fake iptables was asked to install.
         pub(crate) fn installed_dnats(&self) -> Vec<DnatConfig> {
             self.installed_dnats.lock().unwrap().clone()
         }
@@ -1157,12 +1032,10 @@ pub(crate) mod tests {
             self.flushed.load(Ordering::SeqCst)
         }
 
-        /// Test hook: make the next `install_dockermap` fail.
         pub(crate) fn set_fail_dockermap(&self, fail: bool) {
             self.fail_dockermap.store(fail, Ordering::SeqCst);
         }
 
-        /// Test hook: make `remove_mapping` fail.
         pub(crate) fn set_fail_remove(&self, fail: bool) {
             self.fail_remove.store(fail, Ordering::SeqCst);
         }
@@ -1239,33 +1112,16 @@ pub(crate) mod tests {
         SocketAddr::new(IpAddr::from([127, 0, 0, 1]), port)
     }
 
-    /// Hands out `n` distinct host ports for a test to bind.
-    ///
-    /// [`PortAllocator`] reserves by really binding the socket, so a hardcoded
-    /// port collides with whatever else holds it — a second concurrent test
-    /// run, or a service on the box. Three properties keep that from biting:
-    ///
-    /// - The ports sit below [`EPHEMERAL_PORT_START`](crate::api::EPHEMERAL_PORT_START),
-    ///   so the daemon's own `allocate_free_port` scan (32768..=61000) can never
-    ///   take one. Handing out OS-assigned ephemeral ports does not have this
-    ///   property: that scan starts at the bottom of the ephemeral range and
-    ///   steals them.
-    /// - The band is offset per process, so two concurrent runs of this test
-    ///   binary land in different bands.
-    /// - They are counted up rather than probed, so each test's ports are
-    ///   distinct by construction and there is no bind/drop/rebind window for
-    ///   another party to win.
+    /// Ports come from a per-process band below the daemon's ephemeral scan, counted up rather than
+    /// probed, so concurrent runs and the daemon's own allocator cannot take them.
     pub(crate) fn test_ports(n: usize) -> Vec<u16> {
         static NEXT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
-        // 400 bands of 24, all below 32768.
         let base = 21000 + (std::process::id() as u16 % 400) * 24;
         (0..n)
             .map(|_| base + NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
             .collect()
     }
 
-    /// Hands out this test binary's next port, from a band below the daemon's
-    /// ephemeral scan so a concurrent run cannot take it.
     pub(crate) fn test_port() -> u16 {
         test_ports(1)[0]
     }
@@ -1329,7 +1185,6 @@ pub(crate) mod tests {
         assert!(!ports.is_allocated(addr).await);
     }
 
-    /// The forwarded case is unchanged: its external port stays reserved.
     #[tokio::test]
     async fn ensure_static_rule_forwarded_dnat_reserves_the_external_port() {
         let port = test_port();
@@ -1384,10 +1239,6 @@ pub(crate) mod tests {
         test_daemon_with_docker(state_path, iptables, ports, None)
     }
 
-    /// A daemon and a handle to the [`AppState`] it serves.
-    ///
-    /// The two share their state, so a test can serve the router over a socket
-    /// and still drive `reload` or inspect the state file.
     pub(crate) fn test_daemon_and_state(
         state_path: PathBuf,
         iptables: Arc<dyn Iptables>,
@@ -1397,9 +1248,6 @@ pub(crate) mod tests {
         (daemon, state)
     }
 
-    /// Like [`test_daemon_with`], but with an explicit Docker client — pass
-    /// `Some` with a handle pointing at a dead socket to exercise the
-    /// not-yet-serving Docker paths.
     pub(crate) fn test_daemon_with_docker(
         state_path: PathBuf,
         iptables: Arc<dyn Iptables>,
@@ -1429,10 +1277,6 @@ pub(crate) mod tests {
         }
     }
 
-    /// Serves the daemon router over a real Unix socket in a background task.
-    ///
-    /// Returns the socket path (and the temp dir that keeps it alive) a
-    /// [`crate::client::NatmapClient`] should connect to.
     pub(crate) async fn spawn_daemon(state: AppState) -> (tempfile::TempDir, PathBuf) {
         let dir = tempfile::tempdir().unwrap();
         let socket_path = dir.path().join("natmap-test.sock");
@@ -1457,8 +1301,6 @@ pub(crate) mod tests {
         (dir, socket_path)
     }
 
-    /// Builds an [`AppState`] backed by the given iptables fake, writing into
-    /// `dir` so concurrent tests cannot share a state file or a socket path.
     pub(crate) fn test_app_state_with(
         dir: &tempfile::TempDir,
         iptables: Arc<dyn Iptables>,
@@ -1508,10 +1350,8 @@ pub(crate) mod tests {
         let state_path = temp_dir.path().join("state.json");
 
         let daemon = create_test_daemon(state_path);
-        // `handle_docker_event` takes a concrete `Docker`, and bollard refuses to
-        // build one for a socket path that does not exist. A `die` event never
-        // dials the handle, so a plain file stands in for the socket: the test
-        // reaches the real `on_container_stop` branch without a daemon.
+        // bollard refuses to build a handle for a socket path that does not exist; a `die` event never
+        // dials it, so a plain file stands in for the socket.
         let sock = temp_dir.path().join("docker.sock");
         std::fs::write(&sock, b"").unwrap();
         let docker =
@@ -1533,9 +1373,7 @@ pub(crate) mod tests {
         assert!(logs_contain("container.id=\"1234567890\""));
     }
 
-    /// Builds a NETWORK `EventMessage` the way the engine emits it: the
-    /// network id rides in `actor.id`, the container id in
-    /// `actor.attributes["container"]`.
+    /// A NETWORK event as the engine emits it: network id in `actor.id`, container id in `actor.attributes["container"]`.
     fn make_network_event(action: &str, network_id: &str, container_id: &str) -> EventMessage {
         EventMessage {
             action: Some(action.to_string()),
@@ -1552,8 +1390,7 @@ pub(crate) mod tests {
         }
     }
 
-    /// Builds a `Docker` handle without a live daemon: NETWORK `disconnect`
-    /// never dials it, so a plain file stands in for the socket.
+    /// NETWORK `disconnect` never dials the handle, so a plain file stands in for the socket.
     fn make_offline_docker(temp_dir: &tempfile::TempDir) -> Docker {
         let sock = temp_dir.path().join("docker.sock");
         std::fs::write(&sock, b"").unwrap();
@@ -1572,7 +1409,6 @@ pub(crate) mod tests {
         let daemon = test_daemon_with(state_path, fake.clone(), ports.clone());
         let docker = make_offline_docker(&temp_dir);
 
-        // Seed a mapping for the container so disconnect actually flushes something.
         let port = test_port();
         let mapping = make_mapping(1, port, 8080, "1234567890");
         daemon
@@ -1594,9 +1430,7 @@ pub(crate) mod tests {
             )
             .await;
 
-        // Verify the container id from attributes was recorded in span (extraction worked).
         assert!(logs_contain("container.id=\"1234567890\""));
-        // Verify the mapping was actually removed (flush happened).
         assert_eq!(fake.removed_mappings(), vec![mapping]);
     }
 
@@ -1609,7 +1443,6 @@ pub(crate) mod tests {
         let daemon = create_test_daemon(state_path);
         let docker = make_offline_docker(&temp_dir);
 
-        // NETWORK event with no attributes["container"] - unresolvable.
         let event = EventMessage {
             action: Some("connect".to_string()),
             actor: Some(EventActor {
@@ -1625,7 +1458,6 @@ pub(crate) mod tests {
 
         daemon.handle_docker_event(event, &docker).await;
 
-        // Event should be dropped - no container.id recorded in span.
         assert!(!logs_contain("container.id="));
     }
 
@@ -1645,7 +1477,6 @@ pub(crate) mod tests {
             )
             .await;
 
-        // Verify the container id from attributes was recorded in span (extraction worked).
         assert!(logs_contain("container.id=\"9876543210\""));
     }
 
@@ -1689,8 +1520,7 @@ pub(crate) mod tests {
         assert_eq!(result, Some("bravo".to_string()));
     }
 
-    /// A declared mapping answers on an address this node owns and only an
-    /// apply removes it. A container publishing the same port must not evict it.
+    /// A container publishing the same port must not evict a declared mapping: only an apply removes it.
     #[tokio::test]
     async fn resolve_stale_ignores_a_declared_mapping() {
         let key = service_mapping_key("fazuh-uptime");
@@ -1734,8 +1564,6 @@ pub(crate) mod tests {
         let result = untracked_container_ids(&running, &tracked);
         assert!(result.is_empty());
     }
-
-    // --- Ensure docker mapping ---
 
     #[tokio::test]
     async fn ensure_docker_mapping_allocates_and_installs() {
@@ -1784,8 +1612,6 @@ pub(crate) mod tests {
         assert!(fake.installed_mappings().is_empty());
         assert!(ports.is_allocated(make_addr(port)).await);
     }
-
-    // --- Apply discovered mappings ---
 
     #[tokio::test]
     async fn apply_discovered_mappings_stale_deallocates_then_ensures() {
@@ -1849,8 +1675,6 @@ pub(crate) mod tests {
         assert!(fake.removed_mappings().is_empty());
     }
 
-    // --- Ensure container mappings ---
-
     #[tokio::test]
     async fn ensure_container_mappings_installs_untracked_container() {
         let fake = Arc::new(FakeIptables::default());
@@ -1906,8 +1730,6 @@ pub(crate) mod tests {
         assert!(installed.is_empty());
         assert!(!ports.is_allocated(make_addr(port)).await);
     }
-
-    // --- Reconcile tracked mapping ---
 
     fn make_tracked_mapping(id: u64, host_port: u16, ctn_addr: &str) -> DockerPortMap {
         DockerPortMap::new(
@@ -2021,8 +1843,6 @@ pub(crate) mod tests {
         assert!(kept.is_none());
         assert!(fake.installed_mappings().is_empty());
     }
-
-    // --- Ensure static rule ---
 
     #[tokio::test]
     async fn ensure_static_rule_allocates_and_installs_dnat() {
@@ -2178,8 +1998,6 @@ pub(crate) mod tests {
         assert!(!ports.is_allocated(make_addr(39027)).await);
     }
 
-    // --- Reconcile dnat / hairpin configs ---
-
     #[tokio::test]
     async fn reconcile_dnats_keeps_config_when_ensure_succeeds() {
         let fake = Arc::new(FakeIptables::default());
@@ -2312,16 +2130,14 @@ pub(crate) mod tests {
         assert!(ports.is_allocated(make_addr(port)).await);
     }
 
-    /// Writes `state` to `state_path` in the shape [`AppState::persist`] produces.
     fn write_persisted_state(state_path: &std::path::Path, state: &DaemonState) {
         std::fs::write(state_path, serde_json::to_string(state).unwrap()).unwrap();
     }
 
     #[tokio::test]
     async fn reload_reinstalls_persisted_mappings_when_docker_unavailable() {
-        // VM boot: the daemon starts before dockerd, so the docker client is
-        // None. The chain was just flushed, so the persisted mapping must be
-        // reinstalled from its stored addresses anyway.
+        // VM boot: the daemon starts before dockerd, so there is no docker client; the flushed chain
+        // must still get the persisted mapping back from its stored addresses.
         let temp_dir = tempfile::tempdir().unwrap();
         let state_path = temp_dir.path().join("state.json");
         let fake = Arc::new(FakeIptables::default());
@@ -2345,9 +2161,8 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn reload_reinstalls_persisted_mappings_when_docker_not_serving() {
-        // The docker socket file exists (so the client builds) but dockerd is
-        // not answering yet: list_containers fails, and the persisted mapping
-        // must still be reinstalled rather than dropped on the error path.
+        // The socket file exists but dockerd is not answering: list_containers fails, and the
+        // persisted mapping must still be reinstalled rather than dropped on the error path.
         let temp_dir = tempfile::tempdir().unwrap();
         let state_path = temp_dir.path().join("state.json");
         let fake = Arc::new(FakeIptables::default());
@@ -2374,12 +2189,6 @@ pub(crate) mod tests {
         assert!(ports.is_allocated(make_addr(port)).await);
     }
 
-    /// Regression: `reload` runs mid-serve from the Docker maintenance task.
-    /// Without the mutation lock a concurrent `add_mapping` could be discarded
-    /// by the wholesale state swap, orphaned past the flush, or racing
-    /// `deallocate_all` into a double-issued host port. Deterministic version:
-    /// hold the lock, prove reload blocks on it, queue the handler behind it,
-    /// then show the handler's mutation survives the reload.
     #[tokio::test]
     async fn add_mapping_queued_behind_runtime_reload_survives() {
         let temp_dir = tempfile::tempdir().unwrap();
@@ -2441,15 +2250,10 @@ pub(crate) mod tests {
         );
     }
 
-    /// Regression: `persist` must not report success when the file could not
-    /// be written — reload would otherwise look successful with the file
-    /// disagreeing with the installed rules (and a later start would read a
-    /// missing/empty state file).
     #[tokio::test]
     async fn persist_reports_write_failure_instead_of_silent_success() {
         let dir = tempfile::tempdir().unwrap();
         let mut state = test_app_state_with(&dir, Arc::new(FakeIptables::default()));
-        // Parent directory does not exist, so the temp-file write fails.
         state.state_path = dir.path().join("missing-dir/state.json");
 
         let result = state.persist().await;
@@ -2464,10 +2268,6 @@ pub(crate) mod tests {
         );
     }
 
-    // --- Declared mappings across a reload ---
-
-    /// A mapping an apply created: stored under a service key, answered on the
-    /// node's tailnet address, forwarded to loopback.
     fn declared_mapping(port: u16) -> DockerPortMap {
         let mut mapping = DockerPortMap::new(
             1,
@@ -2483,10 +2283,6 @@ pub(crate) mod tests {
         mapping
     }
 
-    /// B1: a reload reconciling against Docker must not drop a mapping the
-    /// declaration owns, because no container id will ever match it. It is
-    /// removed by an apply that stops declaring the port, never by a container
-    /// going away.
     #[tokio::test]
     async fn reconcile_persisted_entries_keeps_a_declared_mapping() {
         let fake = Arc::new(FakeIptables::default());
@@ -2525,7 +2321,6 @@ pub(crate) mod tests {
         );
     }
 
-    /// The container branch still drops what its container took with it.
     #[tokio::test]
     async fn reconcile_persisted_entries_drops_a_mapping_whose_container_is_gone() {
         let temp_dir = tempfile::tempdir().unwrap();
@@ -2555,9 +2350,6 @@ pub(crate) mod tests {
         );
     }
 
-    /// B1, end to end: what an apply wrote survives a daemon restart and still
-    /// plans clean. A restart flushes every natmap chain first, so this also
-    /// proves the rules come back.
     #[tokio::test]
     async fn apply_survives_a_reload_and_plans_clean() {
         let fake = Arc::new(FakeIptables::default());

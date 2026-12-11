@@ -1,8 +1,3 @@
-//! Converts BIND DNS zone files to Terraform Cloudflare DNS resources.
-//!
-//! Parses standard BIND zone file format and emits Terraform `cloudflare_record`
-//! resource blocks.
-
 use std::fs;
 use std::io;
 use std::path::Path;
@@ -12,7 +7,6 @@ use color_eyre::eyre::Context;
 
 use crate::cmd::dns_parser;
 
-/// Parses a BIND zone file and prints Terraform Cloudflare DNS resources to stdout.
 pub fn run(
     zone_file: impl AsRef<Path>,
     zone_name: Option<impl AsRef<str>>,
@@ -31,7 +25,6 @@ pub fn run(
     Ok(())
 }
 
-/// Extracts the zone name from the SOA record.
 fn extract_zone(content: &str) -> String {
     for line in content.lines() {
         if dns_parser::SOA.is_match(line) {
@@ -57,7 +50,6 @@ fn write_terraform_header<W: io::Write>(mut out: W) -> Result<()> {
     )?)
 }
 
-/// Prints the Terraform resource blocks for all parsed DNS records to the given writer.
 fn print_terraform_resources<W: io::Write>(
     records: &[dns_parser::DnsRecord],
     zone: &str,

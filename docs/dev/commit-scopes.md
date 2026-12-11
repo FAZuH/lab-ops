@@ -1,7 +1,5 @@
 # Commit Scopes
 
-Commits follow [Conventional Commits](https://www.conventionalcommits.org).
-
 ## Scopes
 
 - `nm`: Changes to natmap workspace

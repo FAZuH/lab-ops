@@ -1,5 +1,3 @@
-//! Systemd installation support for the natmap daemon and its converge timer.
-
 use std::path::Path;
 use std::process::Command;
 
@@ -7,24 +5,12 @@ use color_eyre::Result;
 use color_eyre::eyre::WrapErr;
 use color_eyre::eyre::bail;
 
-/// Seconds between converge ticks when `--interval` is not given.
-///
-/// Short enough that an edited declaration is reflected without a manual
-/// command, long enough that a converged node costs one read per tick.
+/// Seconds between converge ticks when `--interval` is not given; a converged node costs one read per tick.
 pub const DEFAULT_CONVERGE_INTERVAL_SECS: u64 = 15;
 
-/// Installs the natmap daemon as a systemd service, and optionally a timer that
-/// converges this node to `declaration`.
+/// Installs the natmap daemon as a systemd service, and with `declaration` a converge timer.
 ///
-/// Performs the following steps:
-///
-/// 1. Copies the current binary to `binary` (unless already at that path).
-/// 2. Creates the `group` system group if it does not exist.
-/// 3. Adds the current user to the group (requires re-login to take effect).
-/// 4. Writes a systemd service unit to `/etc/systemd/system/natmap.service`.
-/// 5. Runs `systemctl daemon-reload`, then `systemctl enable --now natmap`.
-/// 6. With `declaration`, also writes `natmap-converge.service` and
-///    `natmap-converge.timer`, and enables the timer.
+/// Group membership needs a re-login to take effect.
 pub fn install_systemd(
     binary: &str,
     group: &str,
@@ -54,10 +40,7 @@ pub fn install_systemd(
     Ok(())
 }
 
-/// Renders the converge service and timer units for `declaration`.
-///
-/// `declaration` is an absolute path: the unit runs from `/`, so a relative path
-/// would resolve somewhere else entirely.
+/// `declaration` must be absolute: the unit runs from `/`, so a relative path would resolve elsewhere.
 pub fn render_converge_units(
     binary: &str,
     declaration: &Path,
@@ -76,7 +59,6 @@ pub fn render_converge_units(
     Ok((service, timer))
 }
 
-/// Copy current binary to the target path (unless already there)
 fn install_binary(binary: &str) -> Result<()> {
     let current_exe = std::env::current_exe()?;
     let target = std::path::Path::new(binary);
@@ -134,7 +116,6 @@ fn add_user_to_grp(group: &str) {
     }
 }
 
-/// Write service file with placeholder substitution
 fn write_service(binary: &str, group: &str) -> Result<()> {
     let state_dir = "/var/lib/natmap/state.json";
 
@@ -176,7 +157,6 @@ fn enable_timer() -> Result<()> {
     Ok(())
 }
 
-/// Writes the converge service and timer units for `declaration`.
 fn write_converge_units(binary: &str, declaration: &Path, interval_secs: u64) -> Result<()> {
     let declaration = std::fs::canonicalize(declaration)
         .wrap_err_with(|| format!("the declaration {} does not exist", declaration.display()))?;

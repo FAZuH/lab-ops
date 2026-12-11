@@ -1,8 +1,3 @@
-//! CLI command implementations that communicate with the natmap daemon.
-//!
-//! Each `handle_*` function constructs the appropriate HTTP request to the
-//! daemon's Unix socket API and formats the response for display.
-
 use std::path::Path;
 use std::path::PathBuf;
 use std::process::Command;
@@ -31,7 +26,6 @@ use crate::models::PolicyRouteConfig;
 use crate::models::SnatConfig;
 use crate::utils::request_json;
 
-/// Builds a table header row, styled bold cyan when `use_color` is set.
 pub fn header(cols: &[&str], use_color: bool) -> Vec<comfy_table::Cell> {
     if use_color {
         cols.iter()
@@ -46,13 +40,6 @@ pub fn header(cols: &[&str], use_color: bool) -> Vec<comfy_table::Cell> {
     }
 }
 
-// --- Listing ---
-
-/// Displays a combined listing of static iptables NAT rules and daemon-managed state.
-///
-/// Reads live iptables rules via `iptables-save` (filtering to natmap-commented
-/// rules only) and queries the daemon at `GET /mappings` for managed DNAT, SNAT,
-/// hairpin, and Docker mappings.
 pub async fn handle_list(
     socket: impl AsRef<Path>,
     container_id: Option<String>,
@@ -168,9 +155,6 @@ pub async fn handle_list(
     Ok(())
 }
 
-// --- Static NAT handlers ---
-
-/// Adds or removes a static DNAT rule via the daemon API.
 #[allow(clippy::too_many_arguments)]
 pub async fn handle_dnat(
     ext_ip: String,
@@ -200,7 +184,6 @@ pub async fn handle_dnat(
     Ok(())
 }
 
-/// Adds or removes a static SNAT rule via the daemon API.
 pub async fn handle_snat(
     int_ip: String,
     ext_if: String,
@@ -223,7 +206,6 @@ pub async fn handle_snat(
     Ok(())
 }
 
-/// Adds or removes a static hairpin NAT rule via the daemon API.
 pub async fn handle_hairpin(
     ext_ip: String,
     int_ip: String,
@@ -250,7 +232,6 @@ pub async fn handle_hairpin(
     Ok(())
 }
 
-/// Adds or removes a policy routing rule via the daemon API.
 pub async fn handle_policy_route(
     src_ip: String,
     via: String,
@@ -270,18 +251,12 @@ pub async fn handle_policy_route(
     Ok(())
 }
 
-/// Sends a clear-all request to the daemon, removing all managed rules and resetting state.
 pub async fn handle_clear(socket: impl AsRef<Path>) -> Result<()> {
     let _: () = request_json(socket, Method::DELETE, "/clear", None::<()>).await?;
     tracing::info!("all nat rules cleared");
     Ok(())
 }
 
-// --- Declarative apply ---
-
-/// Shows what applying a declaration would change, and fails when it would
-/// change anything.
-///
 /// Writes nothing: the daemon's mappings are only read.
 pub async fn handle_plan(
     from: PathBuf,
@@ -302,22 +277,13 @@ pub async fn handle_plan(
     .await?;
     print_plan(&tick.declaration, tick.plan(), true, json, use_color)?;
 
-    // A refusal is still the answer to "what would change": it is drift, and
-    // the plan names the services that disagree.
     if tick.plan().drift_message().is_some() {
         return Err(Drift.into());
     }
     Ok(())
 }
 
-/// Converges this node's mappings to the ones its declaration names.
-///
-/// `--dry-run` prints the plan and writes nothing, and exits non-zero when
-/// there is drift, exactly like `plan`. A refusal prints the plan — conflicts
-/// included — and then fails, naming the services that disagree.
-///
-/// This is what a timer tick runs: one read of the declaration, one converge,
-/// and no write when the node already matches.
+/// `--dry-run` prints the plan and writes nothing, exiting non-zero on drift like `plan`; a refusal prints the plan and fails.
 pub async fn handle_apply(
     from: PathBuf,
     prune: bool,
@@ -342,7 +308,6 @@ pub async fn handle_apply(
     Ok(())
 }
 
-/// Prints one plan as a table, or as JSON.
 fn print_plan(
     config: &DiscoveryConfig,
     plan: &Plan,
@@ -441,9 +406,6 @@ fn print_plan(
     Ok(())
 }
 
-// --- Docker mapping handlers ---
-
-/// Remaps a container's host port to a new port without restarting the container.
 pub async fn remap(
     container_id: String,
     mapping: String,
@@ -468,10 +430,6 @@ pub async fn remap(
     Ok(())
 }
 
-// --- Mapping parsing ---
-
-/// Parses a Docker mapping string into a [`DockerAddMapRequest`].
-///
 /// Format: `[HOST_IP:]HOST_PORT[:[TARGET_IP:]TARGET_PORT][/PROTO]`
 ///
 /// ```
@@ -550,7 +508,6 @@ pub fn parse_docker_mapping(mapping: &str) -> Result<DockerAddMapRequest> {
     })
 }
 
-/// Adds a new port mapping via the daemon API.
 pub async fn add(
     container_id: String,
     mapping_opt: Option<String>,
@@ -578,7 +535,6 @@ pub async fn add(
     Ok(())
 }
 
-/// Removes one or more Docker port mappings via the daemon API.
 pub async fn remove(
     container_id: Option<String>,
     port: Option<String>,

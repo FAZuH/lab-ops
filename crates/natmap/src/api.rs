@@ -1,5 +1,3 @@
-//! Axum HTTP handlers for the natmap daemon's Unix-socket API.
-
 use std::net::IpAddr;
 use std::net::SocketAddr;
 use std::str::FromStr;
@@ -29,10 +27,7 @@ use crate::models::SnatConfig;
 use crate::models::TransportProtocol;
 use crate::models::is_locally_delivered;
 
-// --- Read handlers ---
-
 #[tracing::instrument(skip_all)]
-/// `GET /mappings` — Returns all managed DNAT, SNAT, hairpin, and Docker mappings.
 pub async fn list_mappings(State(state): State<AppState>) -> Json<ListResponse> {
     let state = state.daemon_state.read().await;
     Json(ListResponse {
@@ -44,8 +39,6 @@ pub async fn list_mappings(State(state): State<AppState>) -> Json<ListResponse> 
     })
 }
 
-/// `GET /rules` — Returns all live NAT rules installed in iptables.
-///
 /// Parsed from the daemon's rule listing (all tables, natmap-commented lines
 /// only). The daemon is the authority on what is actually installed.
 /// Deterministic: rules are sorted and deduplicated.
@@ -63,14 +56,8 @@ pub async fn list_rules(
     Ok(Json(rules))
 }
 
-// --- Static NAT handlers ---
-
-/// `POST /dnat` — Adds a static DNAT rule.
-///
 /// Idempotent: if the exact same DNAT config already exists in the daemon
 /// state (e.g. after restart reconciliation), returns OK without error.
-///
-/// Span fields: `ext.ip`, `int.ip`, `ports`, `proto`.
 #[tracing::instrument(skip_all, fields(
     ext.ip = %config.ext_ip,
     int.ip = %config.int_ip,
@@ -118,9 +105,6 @@ pub async fn add_dnat(
     Ok(Json(config))
 }
 
-/// `DELETE /dnat` — Removes a static DNAT rule.
-///
-/// Span fields: `ext.ip`, `int.ip`, `ports`, `proto`.
 #[tracing::instrument(skip_all, fields(
     ext.ip = %config.ext_ip,
     int.ip = %config.int_ip,
@@ -152,7 +136,6 @@ pub async fn remove_dnat(
     }
 }
 
-/// `POST /snat` — Adds a static SNAT rule.
 #[tracing::instrument(skip_all, fields(int.ip = %config.int_ip, ext.ip = %config.ext_ip, ext.iface = %config.ext_if))]
 pub async fn add_snat(
     State(state): State<AppState>,
@@ -168,7 +151,6 @@ pub async fn add_snat(
     Ok(Json(config))
 }
 
-/// `DELETE /snat` — Removes a static SNAT rule.
 #[tracing::instrument(skip_all, fields(int.ip = %config.int_ip, ext.ip = %config.ext_ip))]
 pub async fn remove_snat(
     State(state): State<AppState>,
@@ -190,7 +172,6 @@ pub async fn remove_snat(
     }
 }
 
-/// `POST /hairpin` — Adds a static hairpin NAT rule.
 #[tracing::instrument(skip_all, fields(ext.ip = %config.ext_ip, int.ip = %config.int_ip, ports = %config.ports, proto = %config.proto))]
 pub async fn add_hairpin(
     State(state): State<AppState>,
@@ -218,7 +199,6 @@ pub async fn add_hairpin(
     Ok(Json(config))
 }
 
-/// `DELETE /hairpin` — Removes a static hairpin NAT rule.
 #[tracing::instrument(skip_all, fields(ext.ip = %config.ext_ip, int.ip = %config.int_ip, ports = %config.ports))]
 pub async fn remove_hairpin(
     State(state): State<AppState>,
@@ -245,11 +225,6 @@ pub async fn remove_hairpin(
     }
 }
 
-// --- Policy Route handlers ---
-
-/// `POST /policy-route` — Adds a policy route rule.
-///
-/// Installs an `ip rule` + `ip route` entry for source IP preservation.
 /// Idempotent if the same policy route already exists.
 #[tracing::instrument(skip_all, fields(src.ip = %config.src_ip, via = %config.via, table = config.table))]
 pub async fn add_policy_route(
@@ -271,10 +246,7 @@ pub async fn add_policy_route(
     Ok(Json(config))
 }
 
-/// `DELETE /policy-route` — Removes a policy route rule.
-///
-/// Deletes the `ip rule` + `ip route` entry. Idempotent — returns OK
-/// even if the route was already removed from the kernel.
+/// Idempotent — returns OK even if the route was already removed from the kernel.
 #[tracing::instrument(skip_all, fields(src.ip = %config.src_ip, via = %config.via, table = config.table))]
 pub async fn remove_policy_route(
     State(state): State<AppState>,
@@ -298,9 +270,6 @@ pub async fn remove_policy_route(
     }
 }
 
-// --- Docker handlers ---
-
-/// `PUT /remap/:container_id` — Remaps a host port for a running container.
 #[tracing::instrument(skip_all, fields(container.id = %container_id, old.port = req.host_port, new.port = req.new_host_port))]
 pub async fn remap_port(
     State(state): State<AppState>,
@@ -363,13 +332,9 @@ pub async fn remap_port(
     Ok(Json(new_mappings))
 }
 
-/// `POST /mapping/:container_id` — Adds a new port mapping.
-///
 /// A mapping to a locally delivered destination holds a claim on its host
 /// address rather than a listener, so the kernel rule alone services it (see
 /// [`is_locally_delivered`]). The claim still answers the conflict gate.
-///
-/// Span fields: `host.addr`, `container.addr`, `proto`, `container.id`.
 #[tracing::instrument(skip_all, fields(
     host.addr = tracing::field::Empty,
     container.addr = tracing::field::Empty,
@@ -548,7 +513,6 @@ pub async fn add_mapping(
     Ok(Json(mapping))
 }
 
-/// `DELETE /mapping/{container_id}/{port}` — Removes a specific port mapping by container and port.
 #[tracing::instrument(skip_all, fields(container.id = %container_id, port = %port_str))]
 pub async fn remove_mapping(
     State(state): State<AppState>,
@@ -576,7 +540,6 @@ pub async fn remove_mapping(
     }
 }
 
-/// `DELETE /mapping/by-id/:id` — Removes a port mapping by its numeric ID.
 #[tracing::instrument(skip_all, fields(mapping.id = id))]
 pub async fn remove_mapping_by_id(
     State(state): State<AppState>,
@@ -600,7 +563,6 @@ pub async fn remove_mapping_by_id(
     ))
 }
 
-/// `DELETE /clear` — Removes all managed NAT rules and resets daemon state.
 #[tracing::instrument(skip_all)]
 pub async fn clear_all(
     State(state): State<AppState>,
@@ -643,9 +605,6 @@ pub async fn clear_all(
     Ok(StatusCode::OK)
 }
 
-// --- Internal helpers ---
-
-/// Builds the `(StatusCode, Json<ErrorResponse>)` tuple every handler returns on failure.
 fn err(status: StatusCode, message: impl Into<String>) -> (StatusCode, Json<ErrorResponse>) {
     (
         status,
@@ -655,20 +614,11 @@ fn err(status: StatusCode, message: impl Into<String>) -> (StatusCode, Json<Erro
     )
 }
 
-/// Lower bound of the ephemeral port range the daemon allocates from.
-///
 /// The natmap daemon is the single authority for this range.
 pub(crate) const EPHEMERAL_PORT_START: u16 = 32768;
-/// Upper bound of the ephemeral port range the daemon allocates from.
 pub(crate) const EPHEMERAL_PORT_END: u16 = 61000;
 
-/// Reserves the first free host port on `host_ip` from the ephemeral range.
-///
-/// Each candidate is reserved directly so a concurrent claim of the same port
-/// is detected by the reservation itself; on success the port is held by the
-/// caller until it deallocates it. `kernel_only` reserves without a listener
-/// for a locally delivered destination, exactly as
-/// [`crate::daemon::reserve_mapping_addr`] does.
+/// Each candidate is reserved directly, so a concurrent claim of the same port is detected by the reservation itself.
 async fn allocate_free_port(
     ports: &PortAllocator,
     host_ip: IpAddr,
@@ -709,7 +659,6 @@ pub async fn bind_ports(
     Ok(())
 }
 
-/// Releases every reservation `bind_ports` took for `ip`.
 pub async fn unbind_ports(ports: Arc<PortAllocator>, ip: &str, ports_csv: &str) {
     if let Ok(addrs) = parse_socket_addrs(ip, ports_csv) {
         for addr in addrs {
@@ -738,11 +687,8 @@ fn parse_socket_addrs(
         .collect()
 }
 
-/// Parses a natmap-commented `iptables-save` line into a [`LiveRule`].
-///
-/// Returns `None` for lines that are not natmap-managed NAT rules (e.g.
-/// FORWARD ACCEPT rules for Docker mappings) or that lack the fields a rule
-/// kind requires. Rule kind is attributed from the `natmap:*` comment prefix.
+/// Returns `None` for lines that are not natmap-managed NAT rules (e.g. FORWARD ACCEPT rules for
+/// Docker mappings) or that lack the fields a rule kind requires.
 fn parse_live_rule(line: &str) -> Option<LiveRule> {
     let comment = line.split_once("--comment ")?;
     let comment = comment.1.trim();
@@ -882,7 +828,6 @@ fn parse_ports(line: &str) -> Option<Vec<u16>> {
     None
 }
 
-/// Parses a comma-separated port list into `u16`s, skipping invalid entries.
 fn parse_ports_csv(csv: &str) -> Option<Vec<u16>> {
     Some(csv.split(',').filter_map(|p| p.parse().ok()).collect())
 }
@@ -899,8 +844,6 @@ mod tests {
     use crate::daemon::tests::test_port;
     use crate::models::*;
 
-    /// An [`AppState`] on the iptables fake, in a temp dir of its own. The dir
-    /// is returned because the state file and socket path live inside it.
     fn test_app_state() -> (tempfile::TempDir, AppState) {
         let dir = tempfile::tempdir().unwrap();
         let state = test_app_state_with(&dir, Arc::new(FakeIptables::default()));
@@ -1006,8 +949,7 @@ mod tests {
         let req = DnatConfig {
             ext_ip: "127.0.0.1".into(),
             int_ip: "10.0.0.1".into(),
-            // `add_dnat` reserves the ext port with a real bind, so it has to be
-            // a loopback port below 1024 to run unprivileged.
+            // `add_dnat` reserves the ext port with a real bind: use a loopback port below 1024 to run unprivileged.
             ports: test_port().to_string(),
             proto: TransportProtocol::Tcp,
             ext_if: None,
@@ -1216,10 +1158,6 @@ mod tests {
 
     #[tokio::test]
     async fn add_mapping_reregister_reuses_live_host_port() {
-        // Regression: every sync sent `host_port: 0` and
-        // got a fresh ephemeral port plus a second DNAT rule for the same
-        // container port, so duplicates accumulated until an operator cleaned
-        // them by hand.
         let dir = tempfile::tempdir().unwrap();
         let fake = Arc::new(FakeIptables::default());
         let state = test_app_state_with(&dir, fake.clone());
@@ -1266,9 +1204,7 @@ mod tests {
 
     #[tokio::test]
     async fn add_mapping_reregister_updates_container_address_in_place() {
-        // A container restarted with a new IP must have its rule rewritten in
-        // place — same host port, same mapping id — instead of a duplicate
-        // rule pointing at the dead address.
+        // A restarted container with a new IP must rewrite the rule in place, not duplicate it at the dead address.
         let dir = tempfile::tempdir().unwrap();
         let fake = Arc::new(FakeIptables::default());
         let state = test_app_state_with(&dir, fake.clone());
@@ -1331,8 +1267,6 @@ mod tests {
 
     #[tokio::test]
     async fn add_mapping_reregister_update_failure_reverts_stored_address() {
-        // A failed in-place update must leave memory agreeing with the rules
-        // that are actually installed (the old ones), not half-mutated.
         let dir = tempfile::tempdir().unwrap();
         let fake = Arc::new(FakeIptables::default());
         let state = test_app_state_with(&dir, fake.clone());
@@ -1376,9 +1310,7 @@ mod tests {
 
     #[tokio::test]
     async fn add_mapping_reregister_remove_failure_reverts_stored_address() {
-        // The remove-failure branch: the stale rule is still installed, so the
-        // update must abort with the old address kept and without installing a
-        // second rule under the same comment.
+        // The stale rule is still installed: the update aborts, keeps the old address, and installs no second rule.
         let dir = tempfile::tempdir().unwrap();
         let fake = Arc::new(FakeIptables::default());
         let state = test_app_state_with(&dir, fake.clone());
@@ -1498,7 +1430,6 @@ mod tests {
             .await
             .unwrap()
             .0;
-        // Released and immediately re-allocatable, so the retry gets the same port.
         assert_eq!(
             mapping.request.host_addr.ip(),
             IpAddr::from_str("127.0.0.4").unwrap()
@@ -1529,9 +1460,8 @@ mod tests {
         assert_eq!(result.unwrap_err().0, StatusCode::INTERNAL_SERVER_ERROR);
         assert!(fake.installed_mappings().is_empty());
 
-        // The explicitly requested port must be released on install failure.
-        // Asserted against the allocator map, not a bind: the OS ephemeral range
-        // overlaps, so an external bind would race.
+        // The explicitly requested port must be released on install failure. Asserted against the
+        // allocator map, not a bind: the OS ephemeral range overlaps, so an external bind would race.
         let addr = SocketAddr::new(IpAddr::from_str("127.0.0.4").unwrap(), 39040);
         assert!(
             !state.ports.is_allocated(addr).await,
@@ -1543,7 +1473,6 @@ mod tests {
             .await
             .unwrap()
             .0;
-        // Released and immediately re-allocatable: 39040 was the requested port.
         assert_eq!(mapping.request.host_addr.port(), 39040);
         assert!(state.ports.is_allocated(mapping.request.host_addr).await);
     }
@@ -1741,9 +1670,6 @@ mod tests {
         assert_eq!(res.0[0].int_ip, "10.0.0.99");
     }
 
-    // --- Loopback mapping targets (B2) ---
-
-    /// Builds a mapping request for a loopback target, against host `127.0.0.5`.
     fn loopback_mapping_request(host_port: u16, container_port: u16) -> DockerAddMapRequest {
         DockerAddMapRequest {
             host_ip: "127.0.0.5".into(),
@@ -1755,10 +1681,8 @@ mod tests {
         }
     }
 
-    /// B2: a mapping whose destination is delivered locally is serviced by its
-    /// kernel rule alone. A listener on the host address would compete with
-    /// that rule — and here it would collide with the service holding the very
-    /// port being forwarded to.
+    /// A mapping whose destination is delivered locally is serviced by its kernel rule alone. A listener
+    /// on the host address would compete with that rule and collide with the service holding the port.
     #[tokio::test]
     async fn add_mapping_to_a_loopback_target_holds_no_listener() {
         let dir = tempfile::tempdir().unwrap();
@@ -1783,8 +1707,7 @@ mod tests {
         );
     }
 
-    /// The claim still gates explicit ports: a second mapping of the same host
-    /// port is a 409, not a silent second rule.
+    /// The claim still gates explicit ports: a second mapping of the same host port is a 409.
     #[tokio::test]
     async fn add_mapping_to_a_loopback_target_still_refuses_a_taken_port() {
         let dir = tempfile::tempdir().unwrap();
@@ -1811,8 +1734,7 @@ mod tests {
         );
     }
 
-    /// The contrast that keeps the rule honest: a container target is forwarded,
-    /// not delivered locally, so its host port stays reserved by a listener.
+    /// A container target is forwarded, not delivered locally, so its host port stays reserved by a listener.
     #[tokio::test]
     async fn add_mapping_to_a_container_target_holds_a_listener() {
         let dir = tempfile::tempdir().unwrap();
@@ -1839,11 +1761,7 @@ mod tests {
         );
     }
 
-    // --- Ledger integrity (S4) ---
-
-    /// A re-register that adopts an owner must not record it when the rule
-    /// rewrite fails: the ledger would name a service for a rule that was never
-    /// put in place.
+    /// A re-register that adopts an owner must not record it when the rule rewrite fails.
     #[tokio::test]
     async fn add_mapping_records_no_owner_when_the_rewrite_fails() {
         let dir = tempfile::tempdir().unwrap();

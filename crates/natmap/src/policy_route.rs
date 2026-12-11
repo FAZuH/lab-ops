@@ -1,5 +1,3 @@
-//! `ip rule` / `ip route` policy routing for source-IP preservation.
-
 use std::process::Command;
 
 use color_eyre::Result;
@@ -7,31 +5,22 @@ use color_eyre::eyre::WrapErr;
 
 use crate::models::PolicyRouteConfig;
 
-/// Installs and removes the `ip rule` / `ip route` pair behind a
-/// [`PolicyRouteConfig`].
 pub struct PolicyRouteManager;
 
-// ── Pure helpers (testable without ip commands) ──
-
-/// Checks if `ip rule show` output contains an expected rule line.
 fn rule_exists_in_output(output: &str, config: &PolicyRouteConfig) -> bool {
     let expected = format!("from {} lookup {}", config.src_ip, config.table);
     output.contains(&expected)
 }
 
-/// Checks if `ip route show table <N>` output contains an expected default route.
 fn route_exists_in_output(output: &str, config: &PolicyRouteConfig) -> bool {
     let expected = format!("default via {}", config.via);
     output.contains(&expected)
 }
 
-/// Checks if a table's route output contains an exact route line.
 fn route_line_matches_table(output: &str, route_line: &str) -> bool {
     output.lines().any(|l| l.trim() == route_line.trim())
 }
 
-/// Filters `ip route show table main` output to only routes that should be
-/// cloned into a policy routing table.
 fn filter_cloneable_routes(output: &str) -> Vec<String> {
     output
         .lines()
@@ -50,7 +39,6 @@ fn filter_cloneable_routes(output: &str) -> Vec<String> {
         .collect()
 }
 
-/// Builds `ip route <verb> default via <via> table <table>` args.
 fn build_route_args(config: &PolicyRouteConfig, verb: &str) -> Vec<String> {
     vec![
         "route".into(),
@@ -63,7 +51,6 @@ fn build_route_args(config: &PolicyRouteConfig, verb: &str) -> Vec<String> {
     ]
 }
 
-/// Builds `ip rule <verb> from <src_ip> table <table>` args.
 fn build_rule_args(config: &PolicyRouteConfig, verb: &str) -> Vec<String> {
     vec![
         "rule".into(),
@@ -75,7 +62,6 @@ fn build_rule_args(config: &PolicyRouteConfig, verb: &str) -> Vec<String> {
     ]
 }
 
-/// Builds `ip route show table <table>` args.
 fn build_route_show_args(table: u32) -> Vec<String> {
     vec![
         "route".into(),
@@ -124,9 +110,7 @@ impl PolicyRouteManager {
         Ok(filter_cloneable_routes(&stdout))
     }
 
-    /// Adds the default route, the `ip rule`, and a clone of every locally
-    /// reachable main-table route into the policy table. Idempotent; a route that
-    /// cannot be cloned is warned about rather than failing the install.
+    /// Idempotent; a route that cannot be cloned is warned about rather than failing the install.
     pub fn install(&self, config: &PolicyRouteConfig) -> Result<()> {
         if !self.check_route_exists(config)? {
             let status = Command::new("ip")
@@ -176,7 +160,6 @@ impl PolicyRouteManager {
         Ok(())
     }
 
-    /// Removes every policy route in `policy_routes`.
     pub fn flush_all(&self, policy_routes: &[PolicyRouteConfig]) -> Result<()> {
         for config in policy_routes {
             self.remove(config)?;

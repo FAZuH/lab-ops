@@ -1,8 +1,3 @@
-//! CLI argument parsing for the `natmap` subcommands.
-//!
-//! Defines the [`Cli`] struct and [`Command`] / [`Docker`] enums
-//! that are flattened into the top-level `lab-ops` CLI via clap.
-
 use std::path::PathBuf;
 use std::process::Command as ProcessCommand;
 
@@ -273,7 +268,6 @@ pub enum Docker {
     },
 }
 
-/// Dispatches a parsed [`Cli`] to the appropriate daemon API call.
 pub async fn run_cli(cli: Cli, use_color: bool) -> Result<()> {
     let socket = cli.socket;
     let json = cli.json;
