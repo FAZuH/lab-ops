@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="assets/logo.svg" alt="lab-ops logo" width="128">
+
 # lab-ops
 
 **Homelab operations toolkit: Docker networking, DNS zone conversion, and iptables NAT management.**
