@@ -17,8 +17,8 @@ cargo test --doc -p lab-ops_natmap -p lab-ops_lab-lib  # Doc tests only
 
 ### Tear tests
 
-Property tests (`tear-tests/tests/tear_plan.rs`, `tear-tests/tests/tear_dns.rs`) and the
-`PortAllocator` model (`tear-models/port-allocator/`) run via `./dev.sh tear`
+Property tests (`tear/tests/tests/plan.rs`, `tear/tests/tests/dns.rs`) and the
+`PortAllocator` model (`tear/models/port-allocator/`) run via `./dev.sh tear`
 (properties through `cargo test`, the model through the `tear` CLI; the model is
 skipped with a warning when the CLI is absent). `PBT_PROFILE=nightly` raises the
 properties to 1,000 cases each. Bugs found by these tests stay pinned as

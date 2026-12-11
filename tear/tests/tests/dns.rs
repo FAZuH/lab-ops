@@ -6,7 +6,7 @@
 //! generated zone lines round-trip record for record, and the SRV/TLSA
 //! name and TXT/proxied helpers keep their output contracts.
 //!
-//! Run with: cargo test -p lab-ops_tear-tests --test tear_dns
+//! Run with: cargo test -p lab-ops_tests --test dns
 
 use lab_ops::cmd::dns_parser::can_proxy;
 use lab_ops::cmd::dns_parser::parse_srv_name;

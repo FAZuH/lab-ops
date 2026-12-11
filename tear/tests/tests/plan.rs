@@ -3,7 +3,7 @@
 //! Stateless whole-contract checks over small generated declared/live sets
 //! (ports 80/443, two services, wildcard/specific host IPs) — no shadow diff.
 //!
-//! Run with: cargo test -p lab-ops_tear-tests --test tear_plan
+//! Run with: cargo test -p lab-ops_tests --test plan
 
 use lab_ops_natmap::apply::CoveredPort;
 use lab_ops_natmap::apply::DeclaredMapping;

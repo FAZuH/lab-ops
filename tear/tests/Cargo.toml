@@ -1,5 +1,5 @@
 [package]
-name = "lab-ops_tear-tests"
+name = "lab-ops_tests"
 version = "0.1.0"
 edition = "2024"
 publish = false
@@ -8,7 +8,7 @@ authors.workspace = true
 repository.workspace = true
 
 [dependencies]
-lab-ops = { path = ".." }
+lab-ops = { path = "../.." }
 lab-ops_natmap = { workspace = true }
 
 [dev-dependencies]

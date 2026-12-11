@@ -965,7 +965,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "lab-ops_tear-tests"
+name = "lab-ops_tests"
 version = "0.1.0"
 dependencies = [
  "lab-ops",

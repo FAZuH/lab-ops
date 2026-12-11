@@ -507,7 +507,7 @@ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
 name = "lab-ops_lab-lib"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "bollard",
  "color-eyre",
@@ -634,6 +634,17 @@ name = "pin-project-lite"
 version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
+
+[[package]]
+name = "port-allocator"
+version = "0.1.0"
+dependencies = [
+ "lab-ops_lab-lib",
+ "serde",
+ "serde_json",
+ "tear-host",
+ "tokio",
+]
 
 [[package]]
 name = "potential_utf"
@@ -892,17 +903,6 @@ dependencies = [
  "serde",
  "serde_json",
  "tear-protocol",
-]
-
-[[package]]
-name = "tear-port-allocator"
-version = "0.1.0"
-dependencies = [
- "lab-ops_lab-lib",
- "serde",
- "serde_json",
- "tear-host",
- "tokio",
 ]
 
 [[package]]

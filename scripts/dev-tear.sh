@@ -3,11 +3,11 @@
 # and the model is skipped with a warning.
 cmd_tear() {
     inf "Running tear property tests..."
-    cargo test -p lab-ops_tear-tests --test tear_plan
-    cargo test -p lab-ops_tear-tests --test tear_dns
+    cargo test -p lab-ops_tests --test plan
+    cargo test -p lab-ops_tests --test dns
     if command -v tear > /dev/null; then
         inf "Running tear model tests..."
-        tear test tear-models/port-allocator/Cargo.toml --runs 200
+        tear test tear/models/port-allocator/Cargo.toml --runs 200
     else
         wrn "tear CLI not found on PATH; skipping model tests (pipx install tear-cli or cargo install --git https://github.com/anomalyco/tear tear-cli)"
     fi

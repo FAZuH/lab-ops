@@ -1,5 +1,5 @@
 [package]
-name = "tear-port-allocator"
+name = "port-allocator"
 version = "0.1.0"
 edition = "2024"
 publish = false
@@ -7,7 +7,7 @@ publish = false
 [workspace]
 
 [dependencies]
-lab-ops_lab-lib = { path = "../../crates/lab-lib" }
+lab-ops_lab-lib = { path = "../../../crates/lab-lib" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tear-host = { git = "https://github.com/anomalyco/tear" }

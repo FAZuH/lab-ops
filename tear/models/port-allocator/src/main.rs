@@ -12,7 +12,7 @@
 //! An ExternalHold action binds a listener outside the allocator (another
 //! process holding the port): allocate must then refuse, claim need not.
 //!
-//! Run with: tear test tear-models/port-allocator/Cargo.toml --runs 200
+//! Run with: tear test tear/models/port-allocator/Cargo.toml --runs 200
 
 use std::net::IpAddr;
 use std::net::SocketAddr;
