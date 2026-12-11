@@ -1,0 +1,15 @@
+[package]
+name = "lab-ops_tear-tests"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+lab-ops = { path = ".." }
+lab-ops_natmap = { workspace = true }
+
+[dev-dependencies]
+tear-pbt = { git = "https://github.com/anomalyco/tear" }

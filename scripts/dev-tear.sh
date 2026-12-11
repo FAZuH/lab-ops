@@ -3,8 +3,8 @@
 # and the model is skipped with a warning.
 cmd_tear() {
     inf "Running tear property tests..."
-    cargo test -p lab-ops_natmap --test tear_plan
-    cargo test -p lab-ops --test tear_dns
+    cargo test -p lab-ops_tear-tests --test tear_plan
+    cargo test -p lab-ops_tear-tests --test tear_dns
     if command -v tear > /dev/null; then
         inf "Running tear model tests..."
         tear test tear-models/port-allocator/Cargo.toml --runs 200
