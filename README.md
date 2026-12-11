@@ -1,80 +1,58 @@
+<div align="center">
+
 # lab-ops
 
-Personal utility tools for my homelab.
+**Homelab operations toolkit: Docker networking, DNS zone conversion, and iptables NAT management.**
+
+</div>
+
+<hr>
+
+<div align="center">
+● <a href="#installation">Installation</a> ﻿ ● <a href="#usage">Usage</a> ﻿ ● <a href="#docs">Docs</a> ﻿ ● <a href="#license">License</a>
+</div>
 
 ## Installation
 
-You can build and install the tool using Cargo:
-
 ```bash
-# Install latest versoin from crates.io
+# From crates.io
 cargo install lab-ops
 
-# Install directly from git
-cargo install --git https://github.com/fazuh/lab-ops
+# From git
+cargo install --git https://github.com/FAZuH/lab-ops
 
-# Or build directly from project root
+# From a local checkout
 cargo install --path .
 ```
 
-Or download the pre-compiled binary at https://github.com/FAZuH/lab-ops/releases
+Or download a prebuilt binary from [Releases](https://github.com/FAZuH/lab-ops/releases) and put it on your `$PATH`.
+
+For natmap daemon setup, see [natmap Usage](docs/natmap/usage.md).
 
 ## Usage
 
 ```bash
-lab-ops <cmd> [args...]
+lab-ops dockernet                                   # list container IPs and port bindings
+lab-ops natmap plan --from discovery.yaml           # show what a declaration would change
+lab-ops natmap apply --from discovery.yaml          # converge this node to the declaration
+lab-ops completions bash                            # print shell completions to stdout
 ```
 
-### dockernet
+See the [Usage Guide](docs/lab-ops/usage.md) for every command, global options, and shell completion setup.
 
-Prints IP addresses and port bindings of Docker containers
+## Docs
 
-```
-lab-ops dockernet
-```
+### User guides
 
-### natmap
+- [Usage Guide](docs/lab-ops/usage.md): every `lab-ops` command, global options, and shell completions
+- [natmap Usage](docs/natmap/usage.md): daemon, static DNAT, Docker port mappings, and plan/apply
 
-```bash
-lab-ops natmap <command> [args...]
-```
+### Developer docs
 
-Manage iptables NAT rules for static VMs and dynamic Docker port remapping. Runs as a systemd daemon with a Unix socket API. See [docs/natmap/usage.md](docs/natmap/usage.md) for full documentation.
-
-```bash
-lab-ops natmap daemon                   # Start the daemon
-sudo lab-ops natmap install             # Install as systemd service
-lab-ops natmap plan --from nodes/<node>/discovery.yaml   # What the declaration would change
-lab-ops natmap apply --from nodes/<node>/discovery.yaml  # Converge to the declaration
-lab-ops natmap dnat --ext-ip ... --int-ip ... --ports 80  # Static DNAT
-lab-ops natmap docker add nginx 8080:80 # Docker port mapping
-lab-ops natmap ls                       # List all rules
-lab-ops natmap clear                    # Remove all managed rules
-```
-
-## Global Options
-
-| Flag | Description |
-|------|-------------|
-| `-v` / `-vv` / `-vvv+` | Increase verbosity (info → debug → trace) |
-| `--color auto\|always\|never` | Control ANSI color output (default: auto, respects `NO_COLOR`) |
-
-## Shell Completions
-
-Generate completion scripts for bash, zsh, fish, powershell, or elvish:
-
-```bash
-# Write to a completions directory
-lab-ops completions bash --dir ~/.local/share/bash-completion/completions
-lab-ops completions zsh --dir ~/.config/zsh/completions       # add dir to $fpath
-lab-ops completions fish --dir ~/.config/fish/completions
-
-# Or append to your .rc file (bash / zsh)
-echo 'eval "$(lab-ops completions bash)"' >> ~/.bashrc
-echo 'eval "$(lab-ops completions zsh)"' >> ~/.zshrc
-```
-
-After installing, restart your shell or run `source ~/.zshrc` / `source ~/.bashrc` to activate.
+- [Architecture](docs/dev/architecture.md): workspace layout and module seams
+- [Module Reference](docs/dev/modules.md): every crate and source file
+- [Testing Strategy](docs/dev/testing.md): test suites and how to run them
+- [Codebase Standards](docs/dev/standards.md): conventions every change must follow
 
 ## License
 

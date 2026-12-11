@@ -1,13 +1,7 @@
-//! Data models for the natmap daemon and its API.
-//!
-//! Defines request/response types, persisted state structures, and shared
-//! enums used across the CLI, daemon, and iptables modules.
-
 use std::collections::HashMap;
 use std::net::IpAddr;
 use std::net::SocketAddr;
 
-/// Re-exported so callers need only the `lab_ops_natmap::models` path.
 pub use lab_ops_lab_lib::TransportProtocol;
 use serde::Deserialize;
 use serde::Serialize;
@@ -24,8 +18,6 @@ pub fn is_locally_delivered(addr: IpAddr) -> bool {
     addr.is_loopback()
 }
 
-/// Describes the desired port mapping between a host and a container.
-///
 /// ```
 /// use std::net::{IpAddr, SocketAddr};
 /// use std::str::FromStr;
@@ -46,44 +38,27 @@ pub struct DockerPortMapRequest {
 }
 
 impl DockerPortMapRequest {
-    /// Returns whether the host address is an IPv6 address.
     pub fn is_ipv6(&self) -> bool {
         self.host_addr.is_ipv6()
     }
 
-    /// Whether this mapping ends on an address on this host.
-    ///
-    /// See [`is_locally_delivered`]. Such a mapping is serviced by its kernel
-    /// rule alone and holds no listener on the host address.
     pub fn targets_local_delivery(&self) -> bool {
         is_locally_delivered(self.container_addr.ip())
     }
 }
 
-/// An active port mapping that has been installed in iptables.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DockerPortMap {
-    /// Unique numeric ID assigned by the daemon.
     pub id: u64,
-    /// The mapping request that was fulfilled.
     pub request: DockerPortMapRequest,
-    /// Docker container ID.
     pub container_id: String,
-    /// Docker container name.
     pub container_name: String,
-    /// iptables comment used to identify this mapping's rules.
     pub rule_comment: String,
-    /// Service that owns the host port. `None` for a mapping added by hand,
-    /// which no apply will prune.
     #[serde(default)]
     pub owner: Option<String>,
 }
 
 impl DockerPortMap {
-    /// Creates a new [`DockerPortMap`] with a generated rule comment.
-    ///
-    /// The comment format is `natmap:<container_id>:<host_port>`.
-    ///
     /// ```
     /// use std::net::{IpAddr, SocketAddr};
     /// use std::str::FromStr;
@@ -116,37 +91,24 @@ impl DockerPortMap {
     }
 }
 
-/// Request to remap a host port for an existing container.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DockerRemapRequest {
     pub host_port: u16,
     pub new_host_port: u16,
 }
 
-/// Request to add a new port mapping.
-///
-/// For Docker containers, `container_id` in the URL path identifies the container
-/// and its IP is resolved via `docker inspect`. For local (non-Docker) services,
-/// set `target_ip` to skip Docker inspection entirely.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct DockerAddMapRequest {
-    /// Host IP to bind to (defaults to `0.0.0.0`).
     #[serde(default = "default_host_ip")]
     pub host_ip: String,
     /// Port on the host. `0` asks the daemon to allocate a free port from its
     /// ephemeral range and report the chosen port in the response.
     pub host_port: u16,
-    /// Port on the target (container or local service).
     pub container_port: u16,
-    /// Optional target IP override. When set, skips Docker inspect and uses
-    /// this IP directly — useful for local (non-Docker) services.
     #[serde(default)]
     pub target_ip: Option<String>,
-    /// Transport protocol (`tcp` or `udp`, defaults to `tcp`).
     #[serde(default = "default_proto")]
     pub proto: TransportProtocol,
-    /// Service that owns the host port. Set by the declarative apply path; a
-    /// mapping without an owner was added by hand and is never pruned.
     #[serde(default)]
     pub owner: Option<String>,
 }
@@ -159,9 +121,6 @@ fn default_proto() -> TransportProtocol {
     TransportProtocol::default()
 }
 
-// --- Static NAT configs (persisted to state.json) ---
-
-/// A policy routing rule configuration (an `ip rule` + `ip route` pair).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PolicyRouteConfig {
     pub src_ip: String,
@@ -169,18 +128,12 @@ pub struct PolicyRouteConfig {
     pub table: u32,
 }
 
-/// A static DNAT (destination NAT) rule configuration.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DnatConfig {
-    /// External (public) IP address.
     pub ext_ip: String,
-    /// Internal (private) destination IP address.
     pub int_ip: String,
-    /// Comma-separated list of ports.
     pub ports: String,
-    /// Transport protocol.
     pub proto: TransportProtocol,
-    /// Optional external network interface.
     pub ext_if: Option<String>,
     /// Signal that forwarded traffic must keep its source IP. Metadata only: it
     /// selects the hairpin path (see [`HairpinConfig::lan_cidr`]) instead of a
@@ -190,14 +143,10 @@ pub struct DnatConfig {
 }
 
 impl DnatConfig {
-    /// iptables comment used to identify this DNAT rule's rules.
     pub fn rule_comment(&self) -> String {
         format!("natmap:dnat:{}:{}", self.ext_ip, self.ports)
     }
 
-    /// Whether the DNAT destination is an address on this host.
-    ///
-    /// See [`is_locally_delivered`] for what that implies.
     pub fn targets_local_delivery(&self) -> bool {
         self.int_ip
             .parse::<IpAddr>()
@@ -206,34 +155,24 @@ impl DnatConfig {
     }
 }
 
-/// A static SNAT (source NAT) rule configuration.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SnatConfig {
-    /// Internal source IP address.
     pub int_ip: String,
-    /// External (masquerade) IP address.
     pub ext_ip: String,
-    /// External network interface.
     pub ext_if: String,
 }
 
 impl SnatConfig {
-    /// iptables comment used to identify this SNAT rule's rules.
     pub fn rule_comment(&self) -> String {
         format!("natmap:snat:{}:{}", self.int_ip, self.ext_ip)
     }
 }
 
-/// A static hairpin NAT rule configuration.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HairpinConfig {
-    /// External IP address.
     pub ext_ip: String,
-    /// Internal IP address.
     pub int_ip: String,
-    /// Comma-separated list of ports.
     pub ports: String,
-    /// Transport protocol.
     pub proto: TransportProtocol,
     /// Optional LAN source CIDR. When set, only traffic from this subnet is
     /// MASQUERADEd (instead of all sources with `0.0.0.0/0`), and the
@@ -243,7 +182,6 @@ pub struct HairpinConfig {
 }
 
 impl HairpinConfig {
-    /// iptables comment used to identify this hairpin rule's rules.
     pub fn rule_comment(&self) -> String {
         format!(
             "natmap:hairpin:{}:{}:{}",
@@ -252,41 +190,24 @@ impl HairpinConfig {
     }
 }
 
-// --- Live rules (daemon-reported) ---
-
-/// The kind of a NAT rule reported by the daemon's live rule listing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum RuleKind {
-    /// Static DNAT rule (`natmap:dnat:<ext_ip>:<ports>`).
     Dnat,
-    /// Static hairpin rule (`natmap:hairpin:<ext_ip>:<int_ip>:<ports>`).
     Hairpin,
-    /// Static SNAT rule (`natmap:snat:<int_ip>:<ext_ip>`).
     Snat,
-    /// Docker container port mapping (`natmap:<container>:<port>`).
     Mapping,
 }
 
-/// A single NAT rule installed in iptables, as reported by the daemon.
-///
-/// Parsed from the daemon's live rule listing; the daemon is the authority
-/// on what is actually installed. `Ord` is derived so handlers can produce
-/// a deterministic, deduplicated listing.
+/// The daemon's live listing is the authority on what is installed, not the persisted state.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct LiveRule {
     pub kind: RuleKind,
-    /// External IP address.
     pub ext_ip: String,
-    /// Internal IP address.
     pub int_ip: String,
-    /// Ports matched by the rule (empty for rules without ports).
     pub ports: Vec<u16>,
-    /// Transport protocol.
     pub proto: TransportProtocol,
 }
-
-// --- Persisted daemon state ---
 
 /// Prefix of a mapping-state key that names a declared service, not a container.
 ///
@@ -296,36 +217,26 @@ pub struct LiveRule {
 /// outlives every container, so it gets a key nothing can mistake for one.
 pub const SERVICE_KEY_PREFIX: &str = "service:";
 
-/// The key a declared service's mappings are stored under.
 pub fn service_mapping_key(service: &str) -> String {
     format!("{SERVICE_KEY_PREFIX}{service}")
 }
 
-/// Whether a mapping-state key names a declared service rather than a container.
 pub fn is_service_mapping_key(key: &str) -> bool {
     key.starts_with(SERVICE_KEY_PREFIX)
 }
 
-/// The complete persisted state of the natmap daemon.
-///
 /// New fields must carry `#[serde(default)]` so state files written by older
 /// versions still load instead of failing as corrupt.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct DaemonState {
-    /// Docker container port mappings, keyed by container ID.
     pub mapping: HashMap<String, Vec<DockerPortMap>>,
-    /// Static DNAT rule configurations.
     pub dnats: Vec<DnatConfig>,
-    /// Static SNAT rule configurations.
     pub snats: Vec<SnatConfig>,
-    /// Static hairpin rule configurations.
     pub hairpins: Vec<HairpinConfig>,
-    /// Static policy routing configurations.
     #[serde(default)]
     pub policy_routes: Vec<PolicyRouteConfig>,
 }
 
-/// Response returned by the `GET /mappings` endpoint.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ListResponse {
     pub docker: Vec<DockerPortMap>,

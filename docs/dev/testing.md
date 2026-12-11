@@ -15,28 +15,17 @@ cargo test -p lab-ops_natmap --test model           # natmap model integration t
 cargo test --doc -p lab-ops_natmap -p lab-ops_lab-lib  # Doc tests only
 ```
 
+### Tear tests
+
+Property tests (`crates/natmap/tests/tear_plan.rs`, `tests/tear_dns.rs`) and the
+`PortAllocator` model (`tear-models/port-allocator/`) run via `./dev.sh tear`
+(properties through `cargo test`, the model through the `tear` CLI; the model is
+skipped with a warning when the CLI is absent). `PBT_PROFILE=nightly` raises the
+properties to 1,000 cases each. Bugs found by these tests stay pinned as
+`.example(...)` regression cases in the test files.
+
 ### Unit Tests (Inline)
 
-Located in `#[cfg(test)] mod tests { }` blocks within source files.
-
-| File | Tests | Covers |
-|---|---|---|
-| `src/cmd/cf2ansible.rs` | 4 | DNS zone parsing, record extraction, YAML output |
-| `src/cmd/cf2terra.rs` | 1 | Terraform HCL output |
-| `src/cmd/dockernet.rs` | 8 | IP formatting and port bind parsing |
-| `crates/lab-lib/src/discovery.rs` | 24 | `discovery.yaml` parsing, defaults propagation, `resolve_all`, port claims and the publish subset, container matching |
-| `crates/lab-lib/src/docker.rs` | 8 | Inspect parsing, primary-IP selection, port-mapping parsing |
-| `crates/lab-lib/src/port.rs` | 10 | Port reservation lifecycle, conflict detection, UDP binding, listener-free claims |
-| `crates/natmap/src/api.rs` | 50 | HTTP handlers, `parse_socket_addrs`, port-reservation decisions for local vs forwarded DNAT |
-| `crates/natmap/src/apply.rs` | 49 | Declared-mapping derivation, ownership refusal, prune safety, apply ordering; port decisions, mapping/`target_ip` wiring, policy-route fallbacks, daemon-error tolerance |
-| `crates/natmap/src/client.rs` | 11 | Typed client over a real Unix-socket daemon: owner round-trip, mapping removal |
-| `crates/natmap/src/converge.rs` | 9 | One tick against a real daemon: create, no writes when converged (request, iptables and state-file counts), declaration edits, post-reload idempotence, repair after a lost mapping, prune safety, logging |
-| `crates/natmap/src/daemon.rs` | 49 | State, reload reconciliation (container and declared entries), Docker event handling, span fields |
-| `crates/natmap/src/install.rs` | 3 | Converge service and timer unit rendering, zero interval |
-| `crates/natmap/src/iptables.rs` | 11 | Exact argv for every rule builder, including the loopback accept hook |
-| `crates/natmap/src/models.rs` | 17 | Serialization, rule comments, IPv6 detection |
-| `crates/natmap/src/policy_route.rs` | 22 | `ip rule`/`ip route` parsing and flush behaviour |
-| `crates/natmap/src/utils.rs` | 8 | HTTP-over-Unix-socket request helper and status mapping |
 
 #### Test ports
 
@@ -50,66 +39,6 @@ scan cannot take one, and the band is offset per process so two concurrent runs
 of the same test binary do not land on each other. Never hardcode a port in a
 test that reaches `allocate`.
 
-Per-file counts in this file are historical; the **totals** below are the measured source of truth, each with the exact command that produced it. `cargo test -p <crate>` is authoritative.
-
-
-**Total: 331 inline unit tests**, measured from the three lib test binaries (`cargo test -p lab-ops -p lab-ops_natmap -p lab-ops_lab-lib --lib --all-features`): 57 + 232 + 42. (Measured 2026-11-03.)
-
-### Doc Tests
-
-Located in `/// ```rust` documentation blocks.
-
-| Crate | Tests | Covers |
-|---|---|---|
-| `lab-ops` | 2 | (root crate doc examples) |
-| `lab-ops_lab-lib` | 1 | TransportProtocol parse/display round-trip |
-| `lab-ops_natmap` | 4 | `output_dnat_destination`, `DockerPortMapRequest`, `DockerPortMap::new`, `parse_docker_mapping` |
-
-**Total: 7 doc tests**, measured with `cargo test --workspace --all-features --doc`: 2 + 4 + 0 + 1.
-
-### Property-Based Tests
-
-Documented inline with their parent modules. Proptest invariants live alongside the code they test (e.g., `forwarding.rs`), using the `proptest!` macro with `#[test] fn` syntax.
-
-| Location | Tests | Covers |
-|---|---|---|
-| `crates/natmap/tests/cli.rs` | 8 | `parse_docker_mapping`: 1- to 5-part format roundtrips |
-
-`service_matches_group` helper is defined outside the `proptest!` block (the macro doesn't support mixing regular functions with test functions).
-
-### Integration Tests (External)
-
-Located in `tests/` or `crates/*/tests/` directories.
-
-| File | Tests | Covers |
-|---|---|---|
-| `tests/cf2ansible.rs` | 12 | cf2ansible end-to-end (zone file → YAML output) |
-| `tests/natmap_plan.rs` | 5 | `natmap plan` / `apply` through the real binary: exit code on drift, the conflict row before a refusal, a converged apply that only reads |
-| `crates/natmap/tests/cli.rs` | 21 | Port mapping string parsing via `parse_docker_mapping`, 8 proptest roundtrips, edge cases |
-| `crates/natmap/tests/model.rs` | 23 | Model serialization, rule comment, `output_dnat_destination` |
-
-**Total: 61 integration tests**: 12 (`tests/cf2ansible`) + 5 (`tests/natmap_plan`) + 21 (`crates/natmap/tests/cli.rs`) + 23 (`crates/natmap/tests/model.rs`).
-
-### Docker Integration Tests
-
-Located in `tests/natmap_docker.rs` (36 tests), behind `#[cfg(feature = "docker-tests")]`.
-
-**natmap Docker tests** (`tests/natmap_docker.rs`, 36 tests):
-Spins up a privileged Ubuntu container with iptables, runs the natmap daemon, and verifies iptables NAT rule creation/removal, startup flush, graceful shutdown, policy routing, and port allocation via CLI commands over the Unix socket.
-
-| Category | Count (historical) |
-|---|---|
-| NAT rule operations (DNAT, SNAT, hairpin, forward) | 5 |
-| Rule cleanup (clear, container flush) | 6 |
-| Startup flush (natmap chains, postrouting, output) | 6 |
-| Port management (freebind, release, conflict) | 3 |
-| Graceful shutdown | 3 |
-| Policy routing | 2 |
-| Other | 9 |
-
-**Total: 36 Docker tests** in `tests/natmap_docker.rs`. Reproduce with `cargo test -p lab-ops --test natmap_docker --all-features`.
-
-The Docker image is built once via `Once` from `ubuntu:24.04` with `iptables` installed.
 
 ## How Tests Run
 
@@ -172,21 +101,6 @@ cargo test --workspace --all-features -- --test-threads=1
 4. **State file conflicts**: Not possible as written. `run()` uses `docker run --rm` and mounts no host `/tmp`, so every `/tmp` path inside a test script is already fresh per test. Adding per-test paths is unnecessary.
 
 ## Adding New Tests
-
-### Inline Unit Test
-
-```rust
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn function_name_scenario() {
-        let result = thing_under_test(input);
-        assert!(result.is_ok());
-    }
-}
-```
 
 ### Integration Test (Non-Docker)
 

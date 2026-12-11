@@ -1,32 +1,5 @@
-//! Applies a node's `discovery.yaml` to the natmap daemon.
-//!
-//! Two entry points, one seam:
-//!
-//! - [`converge`] brings the daemon's mappings in line with a declaration —
-//!   the declarative apply behind `natmap plan` and `natmap apply`.
-//! - [`apply_service`] maps one already-resolved service, the older whole-node
-//!   path that allocates a host port when the service does not name one.
-//!
-//! Both know nothing about Consul; registering a port with a consumer is a
-//! separate concern.
-//!
-//! # Declarative apply
-//!
-//! A declaration names, per service, the host ports it owns (`ports:`). One
-//! port produces at most one mapping: the node's tailnet address on that port
-//! forwarded to the address the service answers on. A port whose service
-//! already answers on the tailnet address needs no mapping and is reported as
-//! covered.
-//!
-//! The daemon records which service owns each port ([`DockerPortMap::owner`]),
-//! so the mapping set is also the ownership ledger. Three rules follow:
-//!
-//! - a port is handed to the service the declaration gives it to, and to no
-//!   other: a port owned by another service is refused, naming both;
-//! - a port is released only by the apply that removes its owner — [`Plan`]
-//!   pairs the release with the create when one apply moves a port;
-//! - only a mapping an apply created is ever pruned. A mapping without an owner
-//!   was added by hand and survives, forever.
+//! The daemon's mapping set is the ownership ledger: only a mapping an apply created is pruned,
+//! and a port moves only by releasing its owner first. A hand-added mapping has no owner and survives.
 
 use std::collections::HashMap;
 use std::collections::HashSet;
@@ -52,28 +25,20 @@ use crate::models::DockerPortMap;
 use crate::models::PolicyRouteConfig;
 use crate::models::service_mapping_key;
 
-/// A boxed future returned by the [`NatmapApply`] seam.
 type ApplyFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
-/// The natmap operations applying a declaration needs.
-///
-/// [`NatmapClient`] is the production implementation; tests fake it so port
-/// decisions and rule wiring can be exercised without a daemon.
+/// The natmap operations applying a declaration needs; tests fake it to exercise port decisions without a daemon.
 pub trait NatmapApply: Send + Sync {
-    /// Creates one Docker mapping (DNAT) for a service port.
     fn add_mapping(
         &self,
         id: &str,
         req: DockerAddMapRequest,
     ) -> ApplyFuture<'_, Result<DockerPortMap, NatmapError>>;
 
-    /// Every mapping the daemon holds, with the owner it recorded.
     fn list_mappings(&self) -> ApplyFuture<'_, Result<Vec<DockerPortMap>, NatmapError>>;
 
-    /// Removes one mapping by the ID it was registered under and its host port.
     fn remove_mapping(&self, id: &str, port: u16) -> ApplyFuture<'_, Result<(), NatmapError>>;
 
-    /// Installs or deletes a policy routing rule.
     fn policy_route(
         &self,
         config: PolicyRouteConfig,
@@ -109,40 +74,28 @@ impl NatmapApply for NatmapClient {
     }
 }
 
-/// The identity and address of the thing a resolved service points at.
 #[derive(Debug, Clone, Copy)]
 pub struct ApplyTarget<'a> {
-    /// Container ID, or the service key for a local (non-Docker) service.
     pub id: &'a str,
-    /// The container's primary IP, when the target is a container.
     pub container_ip: Option<&'a str>,
-    /// The local service address, when the target is a local service.
     pub local_ip: Option<&'a str>,
 }
 
 impl ApplyTarget<'_> {
-    /// Whether this target is a local (non-Docker) service.
     pub fn is_local(&self) -> bool {
         self.local_ip.is_some()
     }
 }
 
-/// The mapping a resolved service asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PortDecision {
     /// Host port to request; `0` asks the daemon to allocate one.
     pub host_port: u16,
-    /// Port on the container or local service.
     pub container_port: u16,
 }
 
-/// Translates a resolved service's intent into a mapping request.
-///
-/// Returns `None` when the service needs no mapping at all: an rproxy service
-/// on a local target is reached by the proxy directly. Availability is not
-/// decided here — an explicit port is sent as requested and the daemon
-/// arbitrates (409 on conflict); a dynamic port is sent as `host_port: 0` and
-/// the daemon reports the chosen port.
+/// Returns `None` when the service needs no mapping. Availability is not decided here:
+/// an explicit port is sent as requested (the daemon arbitrates 409); a dynamic one as 0.
 pub fn decide_ports(resolved: &ResolvedService, local_target: bool) -> Option<PortDecision> {
     let container_port = resolved.container_port;
     match &resolved.port_type {
@@ -197,16 +150,7 @@ pub fn service_address(resolved: &ResolvedService, target: &ApplyTarget<'_>) -> 
     natmap_bind_ip(resolved).or_else(|| target.container_ip.or(target.local_ip).map(str::to_string))
 }
 
-/// Applies one resolved service and returns the host port it is published on.
-///
-/// The steps are, in order: decide the port, ask the daemon for the DNAT
-/// mapping (which allocates the port when the decision is dynamic), and
-/// install the `preserve_src_ip` policy route when the service asks for one.
-///
-/// A conflict or a missing container on an explicit port is non-fatal: the
-/// requested port is returned, mirroring the daemon's own arbitration.
-///
-/// Span fields: `service.id_prefix`, `host.port`, `container.port`.
+/// A conflict or a missing container on an explicit port is non-fatal: the requested port is returned.
 #[tracing::instrument(skip_all, fields(
     service.id_prefix = %resolved.service_id_prefix,
     host.port = tracing::field::Empty,
@@ -267,15 +211,8 @@ pub async fn apply_service(
     Ok(host_port)
 }
 
-/// Creates the mapping and returns the effective host port.
-///
-/// On success this is the port reported by the daemon
-/// (`mapping.request.host_addr.port()`); for a dynamic request (`host_port: 0`)
-/// the daemon allocates and reports it. On an explicit port, an existing
-/// mapping (409), a missing container (404), or a daemon still recovering its
-/// Docker integration (503) is non-fatal — the requested host port is returned.
-/// A dynamic request that the daemon rejects fails, because there is no port to
-/// report.
+/// Returns the port the daemon reports. An explicit port survives 409/404/503 by returning the requested port;
+/// a dynamic request that the daemon rejects fails, because there is no port to report.
 #[allow(clippy::too_many_arguments)]
 async fn ensure_mapping(
     apply: &dyn NatmapApply,
@@ -330,7 +267,6 @@ async fn ensure_mapping(
     }
 }
 
-/// Resolves the first IPv4 address on a network interface via `ip -j -4 addr show`.
 pub fn resolve_interface_ip(iface_name: &str) -> Option<String> {
     let output = std::process::Command::new("ip")
         .args(["-j", "-4", "addr", "show", iface_name])
@@ -353,40 +289,25 @@ pub fn resolve_interface_ip(iface_name: &str) -> Option<String> {
     None
 }
 
-// --- Declarative apply ---
-
-/// The mapping a declaration names for one port.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct DeclaredMapping {
-    /// Service that owns the port.
     pub service: String,
-    /// Address the mapping answers on — the node's tailnet address.
     pub host_ip: String,
-    /// The port the service owns; the same on both sides of the DNAT.
     pub port: u16,
-    /// Address the service itself answers on.
     pub target_ip: String,
     /// Transport protocol. The ledger names ports, not protocols, so a declared
     /// port is TCP.
     pub proto: TransportProtocol,
 }
 
-/// A mapping the daemon holds, as the planner reads it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct LiveMapping {
-    /// The ID the mapping was registered under — what a removal names.
     pub id: String,
-    /// Service that owns the port, or `None` for a mapping added by hand.
     pub owner: Option<String>,
-    /// Address the mapping answers on.
     pub host_ip: String,
-    /// Port the mapping answers on.
     pub host_port: u16,
-    /// Address the mapping forwards to.
     pub target_ip: String,
-    /// Port the mapping forwards to.
     pub target_port: u16,
-    /// Transport protocol of the mapping.
     pub proto: TransportProtocol,
 }
 
@@ -404,61 +325,39 @@ impl From<&DockerPortMap> for LiveMapping {
     }
 }
 
-/// A declared port that needs no mapping, with the address it already answers on.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CoveredPort {
-    /// Service that owns the port.
     pub service: String,
-    /// The port the service owns.
     pub port: u16,
-    /// Address the service already answers on.
     pub address: String,
 }
 
-/// A declared port held by a mapping this apply will not remove.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Conflict {
-    /// Service the declaration gives the port to.
     pub service: String,
-    /// The contested port.
     pub port: u16,
-    /// Service that owns the port now, or `None` when the holder was added by hand.
     pub owner: Option<String>,
-    /// The ID the holding mapping is registered under.
     pub holder: String,
 }
 
-/// A mapping that exists but no longer matches the declaration.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Update {
-    /// The mapping as the daemon holds it.
     pub live: LiveMapping,
-    /// The mapping the declaration names.
     pub wanted: DeclaredMapping,
 }
 
-/// What one apply would change.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct Plan {
-    /// Mappings to create.
     pub create: Vec<DeclaredMapping>,
-    /// Mappings whose target address drifted.
     pub update: Vec<Update>,
-    /// Mappings to release: stale ones, and ports this apply hands to another service.
     pub remove: Vec<LiveMapping>,
-    /// Mappings that were added by hand. Never removed.
     pub keep: Vec<LiveMapping>,
-    /// Mappings this node created, no longer declared, left because prune was off.
     pub stale: Vec<LiveMapping>,
-    /// Declared ports that need no mapping.
     pub covered: Vec<CoveredPort>,
-    /// Declared ports held by a mapping this apply will not remove.
     pub conflicts: Vec<Conflict>,
 }
 
 impl Plan {
-    /// Whether the node already matches its declaration.
-    ///
     /// Hand-added mappings and covered ports are not drift: nothing this apply
     /// owns disagrees with the declaration.
     pub fn is_clean(&self) -> bool {
@@ -469,7 +368,6 @@ impl Plan {
             && self.conflicts.is_empty()
     }
 
-    /// One sentence per refused port, naming the requesting service and the holder.
     pub fn conflict_message(&self) -> Option<String> {
         if self.conflicts.is_empty() {
             return None;
@@ -491,7 +389,6 @@ impl Plan {
         Some(lines.join("\n"))
     }
 
-    /// A one-line summary of what disagrees, or `None` when converged.
     pub fn drift_message(&self) -> Option<String> {
         if self.is_clean() {
             return None;
@@ -516,24 +413,8 @@ impl Plan {
     }
 }
 
-/// Expands a declaration into the mappings natmap must own.
-///
-/// Ownership and publication are separate facts. `ports` says what a service
-/// answers on and who owns the port; `publish` names the subset this node
-/// fronts on its tailnet address. Only a published port produces a mapping, and
-/// it is always `node.tailnet_ip:<port>` forwarded to the address the matching
-/// claim names — for a service published from loopback, that is
-/// `100.64.0.17:3001 → 127.0.0.1:3001`.
-///
-/// A published port whose service already answers on the tailnet address — or on
-/// every address — needs no mapping and is returned as covered instead. No port
-/// is ever allocated here: the port a mapping uses is the port the declaration
-/// publishes.
-///
-/// Refused before anything is mapped: a port claimed by two services, a port
-/// claimed on an address that is not an address, and a port published by a
-/// service that does not own it. That last one is the pairing the nginx
-/// renderer also enforces, so the two readers cannot disagree.
+/// Only a published port maps, always `node.tailnet_ip:<port>` to the matching claim's address; no port is
+/// allocated here. Refused: a port claimed twice, a non-address claim, or a publish by a non-owner (nginx agrees).
 pub fn declared_mappings(
     config: &DiscoveryConfig,
 ) -> Result<(Vec<DeclaredMapping>, Vec<CoveredPort>)> {
@@ -604,14 +485,12 @@ pub fn declared_mappings(
     Ok((declared, covered))
 }
 
-/// Parses a claim's answering address, naming the service and port when it is not one.
 fn parse_bind(service: &str, port: u16, bind: &str) -> Result<IpAddr> {
     IpAddr::from_str(bind).wrap_err_with(|| {
         format!("service {service:?} declares port {port} on {bind:?}, which is not an address")
     })
 }
 
-/// The ports a service owns, for a declaration error that has to name them.
 fn owned_ports(config: &DiscoveryConfig, service: &str) -> String {
     let mut ports: Vec<String> = config
         .services
@@ -632,8 +511,6 @@ fn owned_ports(config: &DiscoveryConfig, service: &str) -> String {
     }
 }
 
-/// Whether a live mapping answers on the address a declaration names.
-///
 /// A mapping bound to a wildcard answers on every address, so it holds the
 /// declared one too. The address matters: the same port may be answered on
 /// loopback by a mapping the daemon discovered from Docker and on the tailnet
@@ -644,8 +521,6 @@ fn holds(mapping: &LiveMapping, host_ip: &str, port: u16) -> bool {
             || IpAddr::from_str(&mapping.host_ip).is_ok_and(|ip| ip.is_unspecified()))
 }
 
-/// Diffs a declaration against the mappings the daemon holds.
-///
 /// `prune` decides what happens to a mapping this node created that the
 /// declaration no longer names: with it the mapping is released, without it the
 /// mapping is reported stale and kept — and a port moving to another service is
@@ -665,6 +540,20 @@ pub fn plan(
     };
 
     for wanted in declared {
+        // An exact match needs no action, even when a wildcard or otherwise
+        // shadowing mapping sorts ahead of it in the holds() search below.
+        let exact = live.iter().any(|m| {
+            m.owner.as_deref() == Some(wanted.service.as_str())
+                && m.host_ip == wanted.host_ip
+                && m.host_port == wanted.port
+                && m.target_ip == wanted.target_ip
+                && m.target_port == wanted.port
+                && m.proto == wanted.proto
+        });
+        if exact {
+            continue;
+        }
+
         match live.iter().find(|m| holds(m, &wanted.host_ip, wanted.port)) {
             None => plan.create.push(wanted.clone()),
             Some(m) if m.owner.as_deref() == Some(wanted.service.as_str()) => {
@@ -715,12 +604,8 @@ pub fn plan(
     plan
 }
 
-/// Signals that a plan found drift to converge.
-///
 /// Not a failure: the caller maps it to a non-zero exit without printing an
-/// error report, because the diff is already on stdout. `natmap plan` and
-/// `natmap apply --dry-run` return it when the node does not match its
-/// declaration.
+/// error report, because the diff is already on stdout.
 #[derive(Debug)]
 pub struct Drift;
 
@@ -732,38 +617,22 @@ impl std::fmt::Display for Drift {
 
 impl std::error::Error for Drift {}
 
-/// Options for one [`converge`].
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ConvergeOptions {
-    /// Release the mappings this node created that the declaration no longer names.
     pub prune: bool,
-    /// Report the plan without touching the daemon.
     pub dry_run: bool,
 }
 
-/// What one converge did.
-///
-/// Refusing is a value, not an error: the plan that names the conflicting
-/// services is what the caller has to show, and it was computed before
-/// anything was written.
+/// Refusing is a value, not an error: the plan naming the conflicting services was computed before anything was written.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Converged {
-    /// The declared mappings are in place. The plan says what changed.
     Applied(Plan),
-    /// Nothing was written: a declared port is held by a mapping this apply
-    /// will not remove. `plan.conflicts` says which, and names both services.
+    /// Nothing was written: a declared port is held elsewhere; `plan.conflicts` names both services.
     Refused(Plan),
 }
 
-/// Brings the daemon's mappings in line with a declaration.
-///
-/// Refuses — writing nothing and returning [`Converged::Refused`] — when a
-/// declared port is held by a mapping this apply will not remove. Otherwise
-/// creates and updates the declared mappings, then releases the stale ones —
-/// the reverse would drop a port before its replacement exists. The one
-/// exception is a port this apply hands to another service: that release runs
-/// first, because the daemon arbitrates the port and would answer 409 to the
-/// create.
+/// Refuses, writing nothing, when a declared port is held by a mapping this apply will not remove.
+/// Creates/updates first, then releases stale ones; a transfer's release runs first because the daemon would answer 409.
 #[tracing::instrument(skip_all, fields(node = %config.node.name, prune = options.prune, dry_run = options.dry_run))]
 pub async fn converge(
     apply: &dyn NatmapApply,
@@ -813,11 +682,7 @@ pub async fn converge(
     Ok(Converged::Applied(plan))
 }
 
-/// Creates or rewrites one declared mapping, recording its owner.
-///
-/// The mapping is stored under a service key, not the service name: a
-/// container id keys container mappings, and no container event may match a
-/// mapping the declaration owns.
+/// Stored under a service key, not the service name: no container event may match a mapping the declaration owns.
 async fn create(apply: &dyn NatmapApply, wanted: &DeclaredMapping) -> Result<()> {
     let request = DockerAddMapRequest {
         host_ip: wanted.host_ip.clone(),
@@ -840,7 +705,6 @@ async fn create(apply: &dyn NatmapApply, wanted: &DeclaredMapping) -> Result<()>
     Ok(())
 }
 
-/// Releases one mapping.
 async fn release(apply: &dyn NatmapApply, mapping: &LiveMapping) -> Result<()> {
     apply
         .remove_mapping(&mapping.id, mapping.host_port)
@@ -869,10 +733,8 @@ mod tests {
     use super::*;
     use crate::models::DockerPortMapRequest;
 
-    /// Port the fake daemon reports when asked to allocate (`host_port: 0`).
     const FAKE_ALLOCATED_PORT: u16 = 40000;
 
-    /// Records the calls the apply path makes and answers like the daemon.
     #[derive(Default)]
     struct FakeNatmap {
         mappings: Mutex<Vec<(String, DockerAddMapRequest)>>,
@@ -891,7 +753,6 @@ mod tests {
             }
         }
 
-        /// A fake daemon already holding these mappings.
         fn holding(mappings: Vec<DockerPortMap>) -> Self {
             FakeNatmap {
                 live: Mutex::new(mappings),
@@ -1319,8 +1180,6 @@ mod tests {
         assert!(fake.policy_routes().is_empty());
     }
 
-    // --- Declarative apply ---
-
     const TAILNET: &str = "100.64.0.17";
 
     fn claim(port: u16, bind_ip: Option<&str>) -> PortClaim {
@@ -1330,8 +1189,6 @@ mod tests {
         }
     }
 
-    /// A declaration whose services publish every port they claim — the shape
-    /// most tests want. [`config_publishing`] names the subset explicitly.
     fn config(services: &[(&str, Vec<PortClaim>)]) -> DiscoveryConfig {
         let published: Vec<(&str, Vec<PortClaim>, Vec<u16>)> = services
             .iter()
@@ -1346,7 +1203,6 @@ mod tests {
         config_publishing(&published)
     }
 
-    /// A declaration with an explicit ownership set and publish subset.
     fn config_publishing(services: &[(&str, Vec<PortClaim>, Vec<u16>)]) -> DiscoveryConfig {
         let services = services
             .iter()
@@ -1426,7 +1282,6 @@ mod tests {
         }
     }
 
-    /// The plan a converge produced, whichever way it ended.
     fn plan_of(converged: Converged) -> Plan {
         match converged {
             Converged::Applied(plan) | Converged::Refused(plan) => plan,
@@ -1745,8 +1600,6 @@ mod tests {
     fn plan_creates_beside_a_docker_mapping_on_the_same_port() {
         let cfg = config(&[("fazuh-uptime", vec![claim(3001, None)])]);
         let (declared, covered) = declared_mappings(&cfg).unwrap();
-        // The daemon discovered the container's loopback publish: same port,
-        // different address, no owner.
         let live = [live(
             "fazuh-uptime-1",
             None,

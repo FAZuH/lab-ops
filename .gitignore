@@ -1,1 +1,3 @@
 /target
+.tear-failures/
+tear-models/*/target/

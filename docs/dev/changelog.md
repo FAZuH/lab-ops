@@ -4,14 +4,6 @@ The `CHANGELOG.md` structure follows
 [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/). Read that
 spec first; this guide adds the house style on top of it.
 
-The release workflow does not generate the changelog. On release, the topmost
-`## [Unreleased]` section is renamed to `## <version> (<date>)` — e.g.
-`## 0.1.3 (2026-08-14)`. If the section is missing, the tooling inserts one
-before renaming it, so the release body is never a previous release's notes.
-Add and populate the topmost `## [Unreleased]` during development with the
-changes shipping in the next release. Without entries, the release body shows
-only the version heading.
-
 ## What belongs in the changelog
 
 Only user-visible changes. A change belongs when it alters how the software

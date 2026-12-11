@@ -1,8 +1,3 @@
-//! Transport protocol enum (TCP / UDP).
-//!
-//! Lives in lab-lib rather than natmap so every crate can share it without
-//! depending on natmap.
-//!
 //! ```
 //! use lab_ops_lab_lib::TransportProtocol;
 //!
@@ -17,7 +12,6 @@ use std::fmt::Display;
 use serde::Deserialize;
 use serde::Serialize;
 
-/// Transport protocol (TCP or UDP).
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Hash, Default,
 )]

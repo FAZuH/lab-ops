@@ -1,9 +1,5 @@
 # Commit & Changelog Conventions
 
-The changelog is generated from your commits automatically. Generation uses
-the stock `conventional-changelog-conventionalcommits` preset. The only
-custom behavior in `.config.cjs` is the version bump logic.
-
 ## Commit message format
 
 Write commits in [Conventional Commits](https://www.conventionalcommits.org/)
@@ -137,12 +133,3 @@ The overrides apply only in `auto` mode. In `manual` mode the preview shows
 the materialized release body (the `[Unreleased]` section renamed to
 `## <version> (<date>)`). It ignores both overrides.
 
-## Generated vs manual
-
-| Aspect | auto | manual |
-|--------|------|--------|
-| CHANGELOG.md | generated and committed by the release | hand-written; `[Unreleased]` header renamed to version + date by the release |
-| GitHub release body | generated changelog | renamed `[Unreleased]` section (version + date) |
-| Discord embed | generated changelog | renamed `[Unreleased]` section (version + date) |
-| PR preview | changelog + version + bump table | materialized release body + version |
-| Version bump and tag | automatic | automatic |

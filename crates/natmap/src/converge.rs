@@ -1,17 +1,5 @@
-//! One convergence pass over a node's declaration.
-//!
-//! [`tick`] is the whole of a timer tick: read the declaration from disk,
-//! converge the node to it through the same [`converge`] the CLI uses, and log
-//! what it found. It carries no state of its own.
-//!
-//! There is deliberately no loop, no cursor and no "last applied" marker here.
-//! A node that already matches its declaration produces a plan with nothing to
-//! do, which costs one read of the daemon's mappings and writes nothing. Any
-//! marker would be a second source of truth for a fact the daemon's mappings
-//! already hold, and the two could disagree — the failure this design exists to
-//! rule out. The schedule belongs to systemd: `natmap install --from` writes a
-//! timer whose unit runs `natmap apply --from <file> --prune`, which is this
-//! function.
+//! No loop, cursor or "last applied" marker: the daemon's mappings are the
+//! source of truth, and a second one could disagree. The schedule belongs to systemd.
 
 use std::path::Path;
 
@@ -25,37 +13,26 @@ use crate::apply::NatmapApply;
 use crate::apply::Plan;
 use crate::apply::converge;
 
-/// What one convergence pass read and did.
 #[derive(Debug, Clone)]
 pub struct Tick {
-    /// The declaration this tick read, as it was on disk.
     pub declaration: DiscoveryConfig,
-    /// The outcome: applied, or refused because a port is held elsewhere.
     pub converged: Converged,
 }
 
 impl Tick {
-    /// The plan this tick computed.
     pub fn plan(&self) -> &Plan {
         match &self.converged {
             Converged::Applied(plan) | Converged::Refused(plan) => plan,
         }
     }
 
-    /// Whether the node already matched its declaration when the tick ran.
     pub fn was_converged(&self) -> bool {
         self.plan().is_clean()
     }
 }
 
-/// Reads the declaration and converges the node to it.
-///
-/// The declaration is re-read on every call, so an edit is picked up by the next
-/// tick with nothing else to invalidate. A declaration that cannot be read is an
-/// error and writes nothing: a bad path or a half-written file must never be
-/// mistaken for an empty declaration and prune the node.
-///
-/// Span fields: `declaration.path`.
+/// A declaration that cannot be read is an error and writes nothing: a bad path or a
+/// half-written file must never be mistaken for an empty declaration and prune the node.
 #[tracing::instrument(skip_all, fields(
     node = tracing::field::Empty,
     declaration.path = %declaration.display()
@@ -78,12 +55,6 @@ pub async fn tick(
     Ok(tick)
 }
 
-/// Logs one tick as a single event: what changed, or that nothing did.
-///
-/// One canonical line per unit of work: the counts are fields, so a converged
-/// tick stays quiet at the default level and a journal query can find every
-/// tick that changed something. What changed, port by port, is the plan the
-/// caller prints.
 fn record(tick: &Tick, dry_run: bool) {
     let plan = tick.plan();
     let node = &tick.declaration.node.name;
@@ -143,10 +114,7 @@ mod tests {
     use crate::models::TransportProtocol;
     use crate::models::service_mapping_key;
 
-    /// A client that counts the calls that could write, so "a converged tick
-    /// writes nothing" is checked at the request too, not only at the daemon:
-    /// a re-post of an unchanged mapping installs nothing, and would otherwise
-    /// pass for a tick that never looked at the plan.
+    /// Counts the calls that could write, so "a converged tick writes nothing" is checked at the request too.
     struct CountingApply {
         client: NatmapClient,
         writes: Arc<AtomicUsize>,
@@ -190,8 +158,6 @@ mod tests {
         }
     }
 
-    /// A daemon over a fake iptables, the client that talks to it, and the
-    /// declaration it converges to.
     struct Harness {
         dir: tempfile::TempDir,
         /// Keeps the socket alive; dropping it unlinks the socket file.
@@ -225,7 +191,6 @@ mod tests {
             }
         }
 
-        /// Writes a declaration for `service` owning `ports`, all published.
         fn declaration(&self, service: &str, ports: &[u16]) -> PathBuf {
             let claims: String = ports
                 .iter()
@@ -248,12 +213,10 @@ mod tests {
             path
         }
 
-        /// How many calls that could write the tick has made so far.
         fn writes(&self) -> usize {
             self.writes.load(Ordering::SeqCst)
         }
 
-        /// One tick against this harness's daemon.
         async fn tick(&self, declaration: &Path) -> Result<Tick> {
             tick(
                 &self.client,
@@ -266,8 +229,7 @@ mod tests {
             .await
         }
 
-        /// What a state-file write would change. `persist` renames a fresh temp
-        /// file over the path, so the inode moves even when the bytes match.
+        /// `persist` renames a fresh temp file over the path, so the inode moves even when the bytes match.
         fn state_file(&self) -> StateFile {
             let path = self.dir.path().join("state.json");
             let meta = fs::metadata(&path).unwrap();
@@ -279,7 +241,6 @@ mod tests {
             }
         }
 
-        /// A converged mapping, seeded without a tick so it logs nothing.
         async fn seed_declared(&self, port: u16) {
             let mut mapping = DockerPortMap::new(
                 1,
@@ -327,7 +288,6 @@ mod tests {
         assert_eq!(stored.owner.as_deref(), Some("fazuh-uptime"));
     }
 
-    /// AC2: a converged tick writes nothing — no iptables call, no state file.
     #[tokio::test]
     async fn tick_writes_nothing_when_the_node_matches_its_declaration() {
         let harness = Harness::start().await;
@@ -364,7 +324,6 @@ mod tests {
         );
     }
 
-    /// AC1: an edited declaration is picked up by the next tick.
     #[tokio::test]
     async fn tick_picks_up_an_edited_declaration() {
         let harness = Harness::start().await;
@@ -391,9 +350,7 @@ mod tests {
         assert_eq!(stored[0].request.host_addr.port(), second);
     }
 
-    /// The tick and a Docker reconnect must agree: a reload replays the declared
-    /// mapping, so the next tick is a no-op instead of recreating what the
-    /// reload dropped.
+    /// A reload replays the declared mapping, so the next tick must be a no-op.
     #[tokio::test]
     async fn tick_writes_nothing_after_a_docker_reload() {
         let harness = Harness::start().await;
@@ -419,9 +376,7 @@ mod tests {
         assert_eq!(harness.state_file(), state_file);
     }
 
-    /// The timer is what makes a lost mapping self-healing rather than a
-    /// standing disagreement: whatever a reload or a crash left behind, the
-    /// next tick puts the declaration's mapping back.
+    /// Whatever a reload or crash left behind, the next tick restores the declaration's mapping.
     #[tokio::test]
     async fn tick_restores_a_mapping_the_daemon_lost() {
         let harness = Harness::start().await;
@@ -430,7 +385,6 @@ mod tests {
         harness.tick(&declaration).await.unwrap();
         let installed = harness.iptables.installed_mappings().len();
 
-        // What a reload leaves between its flush and its replay.
         harness.state.daemon_state.write().await.mapping.clear();
         harness.state.ports.deallocate_all().await;
 
@@ -449,7 +403,6 @@ mod tests {
         );
     }
 
-    /// AC3: prune never touches a mapping this node did not create.
     #[tokio::test]
     async fn tick_never_prunes_a_hand_added_mapping() {
         let harness = Harness::start().await;
@@ -488,8 +441,7 @@ mod tests {
         );
     }
 
-    /// A declaration that cannot be read must fail without touching the node:
-    /// a wrong path is not an empty declaration.
+    /// A wrong path is not an empty declaration: the tick must fail without touching the node.
     #[tokio::test]
     async fn tick_fails_without_touching_the_node_when_the_declaration_is_missing() {
         let harness = Harness::start().await;
@@ -519,8 +471,7 @@ mod tests {
         assert!(logs_contain("created=1"));
     }
 
-    /// A tick that changes nothing is not an info event: the timer must not fill
-    /// the journal with a line per tick on a converged node.
+    /// A converged tick logs at debug, not info, so the timer does not fill the journal.
     #[tokio::test]
     #[traced_test]
     async fn tick_logs_a_converged_tick_as_unchanged() {

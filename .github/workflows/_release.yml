@@ -280,8 +280,6 @@ jobs:
 
       - name: Prepare Release Files
         if: ${{ inputs.build-binaries }}
-        # Copy every downloaded binary artifact into the release folder.
-        # Supports any number of binaries; single-binary projects are unaffected.
         run: |
           mkdir -p release
           if [ ! -d artifacts ]; then
