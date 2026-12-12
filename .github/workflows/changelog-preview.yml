@@ -110,6 +110,7 @@ jobs:
             let mode = 'auto';
             try { mode = (fs.readFileSync('.github/changelog-mode', 'utf8').trim() || 'auto'); } catch (e) { /* absent = auto */ }
 
+            // Parse latest maintainer comment for overrides (auto mode only)
             let bumpOverrides = {};
             let changelog = null;
             let noUnreleasedNote = false;
@@ -140,6 +141,7 @@ jobs:
                 if (Object.keys(bumpOverrides).length > 0 || changelog) break;
               }
 
+              // If no changelog override, use the auto-generated one
               if (!changelog) {
                 const skipped = fs.readFileSync('/tmp/skipped.txt', 'utf8').trim();
                 if (skipped === 'true') {
@@ -153,6 +155,7 @@ jobs:
                 }
               }
             } else {
+              // manual mode: show the materialized release body (what the release will post)
               const skipped = fs.readFileSync('/tmp/skipped.txt', 'utf8').trim();
               if (skipped !== 'true') {
                 try {
@@ -174,6 +177,7 @@ jobs:
               return;
             }
 
+            // Build member versions from workspace output or override
             let memberVersions = {};
             if (Object.keys(bumpOverrides).length > 0) {
               memberVersions = bumpOverrides;
