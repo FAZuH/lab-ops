@@ -1,15 +1,24 @@
 #!/usr/bin/env bash
 
+# Development helper script
+# Usage: ./dev.sh [command1] [command2] ...
+#   commands: format | lint | test | docs | demo | all | help
+#   plus any commands provided by modules (scripts/dev-*.sh, dev/*.sh, dev-*.sh)
+#   Multiple commands can be specified and will execute left to right
+
 set -e
 
+# Resolve script directory so module discovery works from any CWD
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
+# Colors for output
 RED='\033[0;31m'
 GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
 BLUE='\033[0;34m'
-NC='\033[0m'
+NC='\033[0m' # No Color
 
+# Function to print colored output
 inf() {
     echo -e "${BLUE}[INFO]${NC} $1"
 }
@@ -26,6 +35,7 @@ wrn() {
     echo -e "${YELLOW}[WARNING]${NC} $1"
 }
 
+# --- Module registry ---
 # Modules define cmd_<name>() functions (hyphens in the command name map to
 # underscores) and register a one-line help description via dev_desc.
 
@@ -40,6 +50,8 @@ dev_desc() {
     fi
     CMD_DESCS[$cmd]="$desc"
 }
+
+# --- Core commands ---
 
 cmd_format() {
     inf "Formatting code..."
@@ -65,20 +77,36 @@ dev_desc test "Run tests with \"cargo test --workspace --all-targets --all-featu
 cmd_docs() {
     inf "Compiling Mermaid diagrams..."
 
+    # Check if mmdc (Mermaid CLI) is installed
     if ! command -v mmdc &> /dev/null; then
         wrn "Mermaid CLI not found. Installing..."
         npm install -g @mermaid-js/mermaid-cli
     fi
 
+    # mermaid-cli 12 uses puppeteer, whose bundled chrome-headless-shell is
+    # often missing or the wrong version; prefer an installed system browser.
+    local browser candidate
+    for candidate in chromium chromium-browser google-chrome google-chrome-stable; do
+        if command -v "$candidate" &> /dev/null; then
+            browser="$(command -v "$candidate")"
+            break
+        fi
+    done
+    if [ -n "$browser" ]; then
+        export PUPPETEER_EXECUTABLE_PATH="$browser"
+    fi
+
+    # Create output directory
     mkdir -p docs/diagrams
 
+    # Compile each .mmd file to PNG
     inf "Processing .mmd diagram files..."
 
     for file in docs/diagrams/*.mmd; do
         if [ -f "$file" ]; then
             filename=$(basename "$file" .mmd)
             inf "Compiling $filename.mmd..."
-            mmdc -i "$file" -o "docs/diagrams/${filename}.png" -b transparent -s 4 --width 3840 --height 2160
+            mmdc -i "$file" -o "docs/diagrams/${filename}.png" -b transparent -s 4 --size 3840
         fi
     done
 
@@ -122,6 +150,7 @@ cmd_all() {
 }
 dev_desc all "Run format, lint, and test in sequence"
 
+# --- Module discovery ---
 # Source order is precedence: last-loaded wins. The synced baseline
 # (scripts/dev-*.sh) loads first, so project-local modules (dev/*.sh,
 # dev-*.sh) can override it.
@@ -133,8 +162,12 @@ discover_modules() {
         for f in ${SCRIPT_DIR}/${pat}; do
             [ -f "$f" ] || continue
             inf "Loading module: $(basename "$f")"
-            # A failing module must not take dev.sh down: the rest still runs.
-            # A module that `exit`s at load time still ends the script - the shell, not this guard.
+            # A module that fails to load must not take dev.sh down with it:
+            # the remaining modules and every built-in command still work, and
+            # the missing name is the only thing the agent has to act on.
+            # A module that calls `exit` at load time still ends the script -
+            # that is the shell, not this guard, so a module must not exit
+            # outside its own command function.
             if ! source "$f"; then
                 wrn "module failed to load, skipping: $f"
             fi
@@ -144,6 +177,8 @@ discover_modules() {
 }
 
 discover_modules
+
+# --- Help function ---
 
 show_help() {
     cat << EOF
@@ -173,6 +208,7 @@ Examples:
 EOF
 }
 
+# Execute a single command
 execute_command() {
     local command="$1"
     local fn="cmd_${command//-/_}"
@@ -196,11 +232,13 @@ execute_command() {
     esac
 }
 
+# Main execution
 if [ $# -eq 0 ]; then
     show_help
     exit 0
 fi
 
+# Execute each command sequentially
 for command in "$@"; do
     execute_command "$command"
 done
