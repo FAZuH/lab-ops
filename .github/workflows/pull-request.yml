@@ -1,6 +1,7 @@
 name: Rust Format & Test
 
 on:
+  workflow_call:
   workflow_dispatch:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
@@ -16,7 +17,7 @@ jobs:
     if: "! github.event.pull_request.draft"
     uses: ./.github/workflows/build.yml
     with:
-      upload-binary: true
+      upload-binary: ${{ github.event_name == 'pull_request' }}
 
   format-and-test:
     name: Run Rust Tests
