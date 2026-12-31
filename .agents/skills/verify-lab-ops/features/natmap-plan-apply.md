@@ -33,7 +33,7 @@ RUN_DIR=/tmp/opencode/verify-lab-ops/$(date -u +%Y%m%dT%H%M%SZ)-plan
 mkdir -p "$RUN_DIR"
 SOCK="$RUN_DIR/natmap.sock"
 
-python3 .opencode/skills/verify-lab-ops/helpers/fake_daemon.py "$SOCK" --body none --log "$RUN_DIR/daemon-requests.log" &
+python3 .agents/skills/verify-lab-ops/helpers/fake_daemon.py "$SOCK" --body none --log "$RUN_DIR/daemon-requests.log" &
 DAEMON_PID=$!
 for i in $(seq 1 100); do [ -S "$SOCK" ] && break; sleep 0.05; done
 [ -S "$SOCK" ] || { echo "fake daemon never bound $SOCK" >&2; exit 1; }
@@ -59,7 +59,7 @@ YAML
 kill "$DAEMON_PID"; wait "$DAEMON_PID" 2>/dev/null
 
 # 3. converged: restart the daemon holding the mapping the declaration asks for.
-python3 .opencode/skills/verify-lab-ops/helpers/fake_daemon.py "$SOCK" --body declared --service fazuh-uptime --port 39001 --log "$RUN_DIR/daemon-requests.log" &
+python3 .agents/skills/verify-lab-ops/helpers/fake_daemon.py "$SOCK" --body declared --service fazuh-uptime --port 39001 --log "$RUN_DIR/daemon-requests.log" &
 DAEMON_PID=$!
 for i in $(seq 1 100); do [ -S "$SOCK" ] && break; sleep 0.05; done
 "$BIN" natmap --socket "$SOCK" plan --from "$RUN_DIR/discovery.yaml" > "$RUN_DIR/03-plan-converged.out" 2>&1; echo $? > "$RUN_DIR/03-plan-converged.exit"
